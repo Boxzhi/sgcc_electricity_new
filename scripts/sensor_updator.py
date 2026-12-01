@@ -56,7 +56,7 @@ class SensorUpdator:
             self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time)
         postfix = f"_{user_id[-4:]}"
         if balance is not None:
-            if notify and self.balance_notify is not None:
+            if not replay and notify and self.balance_notify is not None:
                 self.balance_notify(user_id, balance)
             self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time)
         if last_daily_usage is not None:

@@ -61,6 +61,14 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(b["sensor.month_electricity_usage_5282"]["attributes"]["last_reset"], "2023-12")
         self.assertEqual(b["sensor.month_peak_usage_5282"]["attributes"]["last_reset"], "2023-12")
 
+    def test_january_legacy_periods(self):
+        self.row["timestamp"] = "2025-01-03T07:00:00"
+        self.write()
+        self.assertTrue(self.u.republish())
+        b = self.bodies()
+        self.assertEqual(b["sensor.yearly_electricity_usage_5282"]["attributes"]["last_reset"], "2024")
+        self.assertEqual(b["sensor.month_electricity_usage_5282"]["attributes"]["last_reset"], "2024-12")
+
     def test_missing_and_corrupt_cache(self):
         self.cache.unlink()
         self.assertFalse(self.u.republish())

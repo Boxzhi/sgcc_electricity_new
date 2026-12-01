@@ -76,6 +76,13 @@ class MigrationTests(unittest.TestCase):
         self.entries = {}; self.write_inputs()
         with self.assertRaises(MigrationError): self.run_prepare()
 
+    def test_numeric_string_cache_compatibility(self):
+        self.entries['11115282']['yearly_usage'] = "30.0"
+        self.entries['11115282']['month_charge'] = "10"
+        self.write_inputs()
+        self.assertEqual(self.run_prepare()['active_accounts'], 2)
+        self.assertEqual((self.out / 'sgcc_cache.json').read_bytes(), self.cache.read_bytes())
+
     def test_invalid_cache(self):
         self.entries['11115282']['balance'] = 'invalid'; self.write_inputs()
         with self.assertRaises(MigrationError): self.run_prepare()
