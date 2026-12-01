@@ -75,25 +75,22 @@ def main():
 
     # 重发缓存到 HA 的间隔（分钟），默认 60 分钟，用于防止 HA 重启后数据丢失
     CACHE_REPUBLISH_INTERVAL = int(os.getenv("CACHE_REPUBLISH_INTERVAL", "60"))
-    schedule.every(CACHE_REPUBLISH_INTERVAL).minutes.do(republish_or_fetch, updator, fetcher)
+    schedule.every(CACHE_REPUBLISH_INTERVAL).minutes.do(restore_cached_states, updator)
 
-    # 启动时先尝试从缓存恢复
-    # 如果缓存恢复成功，则跳过本次启动时的实时抓取，避免频繁重启导致账号被封
-    if not updator.republish():
-        logging.info("未找到有效缓存，正在从国家电网获取数据...")
-        run_task(fetcher)
-    else:
-        logging.info("已从缓存恢复数据，跳过启动时抓取以保护账号。")
+    # 本地恢复与国网采集完全独立；无缓存或 HA 未就绪也不触发登录。
+    restore_cached_states(updator)
 
     while True:
         schedule.run_pending()
         time.sleep(1)
 
 
-def republish_or_fetch(updator: SensorUpdator, fetcher: DataFetcher):
-    if not updator.republish():
-        logging.info("缓存数据已过期或不存在，正在从国家电网获取数据...")
-        run_task(fetcher)
+def restore_cached_states(updator: SensorUpdator):
+    try:
+        if not updator.republish():
+            logging.warning("本地缓存恢复未全部成功；保留现有国网采集计划。")
+    except Exception:
+        logging.exception("本地缓存恢复异常；不会触发国网登录。")
 
 
 def run_task(data_fetcher: DataFetcher):

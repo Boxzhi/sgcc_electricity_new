@@ -108,8 +108,15 @@ def validate_cache(cache, options):
         except (TypeError, ValueError):
             raise MigrationError('Invalid cache date') from None
         for k in METRICS:
-            if row[k] is not None and (not number(row[k]) or (k != 'balance' and row[k] < 0)):
-                raise MigrationError('Invalid cached metric')
+            if row[k] is not None:
+                try:
+                    if isinstance(row[k], bool) or not isinstance(row[k], (int, float, str)):
+                        raise ValueError
+                    metric = float(row[k])
+                    if not math.isfinite(metric) or (k != 'balance' and metric < 0):
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    raise MigrationError('Invalid cached metric') from None
         for k in EXTRA_FIELDS:
             if k in row and row[k] is not None and not isinstance(row[k], dict):
                 raise MigrationError('Invalid optional cache object')
