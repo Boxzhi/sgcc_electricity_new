@@ -4,6 +4,7 @@ import os
 import math
 import tempfile
 import re
+import threading
 from datetime import datetime, timedelta
 
 import requests
@@ -12,6 +13,19 @@ from const import *
 
 class HARequestError(RuntimeError):
     """HA unavailable or rejected a state request; never a reason to fetch SGCC."""
+
+
+class CacheChanged(RuntimeError):
+    """A newer cache generation superseded an in-flight recovery."""
+
+
+class CacheWriteError(RuntimeError):
+    pass
+
+
+# Shared by collector and publisher instances in this process. No external writer is supported.
+_CACHE_LOCK = threading.RLock()
+_CACHE_GENERATIONS = {}
 
 
 class EntityRejected(HARequestError):
@@ -34,12 +48,28 @@ def cache_number(value):
 
 class SensorUpdator:
 
-    def __init__(self):
+    def __init__(self, *, on_cached=None, should_stop=None):
+        self._on_cached = on_cached
+        self._should_stop = should_stop or (lambda: False)
+        self._notified = set()
         HASS_URL = os.getenv("HASS_URL")
         HASS_TOKEN = os.getenv("HASS_TOKEN")
         self.base_url = HASS_URL[:-1] if HASS_URL.endswith("/") else HASS_URL
         self.token = HASS_TOKEN
         self._init_balance_notify()
+
+    def begin_collection(self):
+        self._notified.clear()
+
+    def _notify_balance(self, user_id, balance):
+        if user_id in self._notified or self.balance_notify is None:
+            return
+        # At most one attempt per account per scheduled collection, including retries.
+        self._notified.add(user_id)
+        try:
+            self.balance_notify(user_id, cache_number(balance))
+        except Exception as exc:
+            logging.warning("余额通知失败（%s）；不影响本地缓存", type(exc).__name__)
 
     def _init_balance_notify(self):
         push_type = os.getenv("PUSH_TYPE", "None").lower()
@@ -53,18 +83,31 @@ class SensorUpdator:
             self.balance_notify = None
 
 
-    def update_one_userid(self, user_id: str, balance: float, last_daily_date: str, last_daily_usage: float, yearly_charge: float, yearly_usage: float, month_charge: float, month_usage: float, tou_data: dict = None, enhanced_balance: dict = None, bill_tou_data: dict = None, notify=True, *, replay=False, reference_time=None):
+    def update_one_userid(self, user_id: str, balance: float, last_daily_date: str, last_daily_usage: float, yearly_charge: float, yearly_usage: float, month_charge: float, month_usage: float, tou_data: dict = None, enhanced_balance: dict = None, bill_tou_data: dict = None, notify=True, *, replay=False, reference_time=None, generation=None):
         if not replay:
             logging.info("开始更新 Home Assistant 国网传感器数据")
         reference_time = reference_time or datetime.now()
         if not replay:
-            self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time)
+            generation = self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time)
+            if self._on_cached is not None:
+                self._on_cached()
+            if notify and balance is not None:
+                self._notify_balance(user_id, balance)
+            if self._on_cached is not None:
+                # The production collector never calls HA REST; the publisher reads the new snapshot.
+                return True
         postfix = f"_{user_id[-4:]}"
         counts = {"updated": 0, "unchanged": 0, "failed": 0}
 
         def publish(name, body, *, volatile_reset=False):
             try:
-                outcome = self._publish_state(name, body, volatile_reset=volatile_reset)
+                # Hold the generation lock for only one entity's GET/POST pair.
+                # A fresh cache cannot commit between the version check and an older POST.
+                with _CACHE_LOCK:
+                    if self._should_stop() or (generation is not None and
+                            self._generation() != generation):
+                        raise CacheChanged("cache superseded or shutdown requested")
+                    outcome = self._publish_state(name, body, volatile_reset=volatile_reset)
                 counts[outcome] += 1
             except EntityRejected:
                 counts["failed"] += 1
@@ -73,8 +116,6 @@ class SensorUpdator:
                 logging.warning("HA 拒绝单个国网实体 %s；继续检查其余实体", name)
 
         if balance is not None:
-            if not replay and notify and self.balance_notify is not None:
-                self.balance_notify(user_id, balance)
             self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time, publish=publish)
         if last_daily_usage is not None:
             self.update_last_daily_usage(postfix, last_daily_date, last_daily_usage, publish=publish)
@@ -103,51 +144,53 @@ class SensorUpdator:
         from const import get_data_dir
         return os.path.join(get_data_dir(), 'sgcc_cache.json')
 
+    def _cache_key(self):
+        return os.path.abspath(self._get_cache_file())
+
+    def _generation(self):
+        # Caller holds _CACHE_LOCK.
+        return _CACHE_GENERATIONS.get(self._cache_key(), 0)
+
     def _save_to_cache(self, user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data=None, enhanced_balance=None, bill_tou_data=None, *, reference_time=None):
-        cache_file = self._get_cache_file()
-        abs_cache_file = os.path.abspath(cache_file)
-        data = {}
-        try:
-            if os.path.exists(cache_file):
-                with open(cache_file, 'r') as f:
-                    data = json.load(f)
-        except Exception as e:
-            logging.warning(f"加载缓存文件失败: {e}")
-
-        cache_entry = {
-            "balance": balance,
-            "last_daily_date": last_daily_date,
-            "last_daily_usage": last_daily_usage,
-            "yearly_charge": yearly_charge,
-            "yearly_usage": yearly_usage,
-            "month_charge": month_charge,
+        cache_file = self._cache_key()
+        entry = {
+            "balance": balance, "last_daily_date": last_daily_date,
+            "last_daily_usage": last_daily_usage, "yearly_charge": yearly_charge,
+            "yearly_usage": yearly_usage, "month_charge": month_charge,
             "month_usage": month_usage,
-            "timestamp": (reference_time or datetime.now()).isoformat()
+            "timestamp": (reference_time or datetime.now()).isoformat(),
         }
-
-        if tou_data:
-            cache_entry["tou_data"] = tou_data
-        if enhanced_balance:
-            cache_entry["enhanced_balance"] = enhanced_balance
-        if bill_tou_data:
-            cache_entry["bill_tou_data"] = bill_tou_data
-
-        data[user_id] = cache_entry
-
+        for key, value in (("tou_data", tou_data), ("enhanced_balance", enhanced_balance),
+                           ("bill_tou_data", bill_tou_data)):
+            if value:
+                entry[key] = value
         try:
-            fd, temporary = tempfile.mkstemp(prefix=".sgcc-cache-", dir=os.path.dirname(abs_cache_file))
-            try:
-                with os.fdopen(fd, "w") as f:
-                    json.dump(data, f, indent=2, allow_nan=False)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(temporary, abs_cache_file)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
-            logging.debug("已原子保存国网缓存")
-        except Exception as e:
-            logging.error(f"保存缓存文件失败 {abs_cache_file}: {e}")
+            with _CACHE_LOCK:
+                try:
+                    with open(cache_file, "r") as f:
+                        data = json.load(f)
+                except FileNotFoundError:
+                    data = {}
+                if not isinstance(data, dict):
+                    raise ValueError("invalid cache shape")
+                data[user_id] = entry
+                fd, temporary = tempfile.mkstemp(prefix=".sgcc-cache-", dir=os.path.dirname(cache_file))
+                try:
+                    with os.fdopen(fd, "w") as f:
+                        json.dump(data, f, indent=2, allow_nan=False)
+                        f.flush()
+                        os.fsync(f.fileno())
+                    os.replace(temporary, cache_file)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+                generation = self._generation() + 1
+                _CACHE_GENERATIONS[cache_file] = generation
+                return generation
+        except (OSError, ValueError, TypeError) as exc:
+            # Never discard other accounts or signal a failed write as successful.
+            logging.error("国网缓存保存失败（%s）；保留已有文件", type(exc).__name__)
+            raise CacheWriteError("cache commit failed") from None
 
     @staticmethod
     def _source_month(tou_data):
@@ -159,12 +202,14 @@ class SensorUpdator:
     def republish(self):
         """Restore only local states; never write cache or invoke the grid collector."""
         try:
-            with open(self._get_cache_file(), "r") as f:
-                data = json.load(f)
+            with _CACHE_LOCK:
+                with open(self._get_cache_file(), "r") as f:
+                    data = json.load(f)
+                generation = self._generation()
             if not isinstance(data, dict) or not data:
                 raise ValueError("empty cache")
         except (OSError, ValueError):
-            logging.warning("国网缓存不存在或不可读；跳过恢复")
+            logging.debug("国网缓存不存在或不可读；跳过恢复")
             return False
 
         ignored = {s.strip() for s in os.getenv("IGNORE_USER_ID", "").split(",")}
@@ -201,10 +246,13 @@ class SensorUpdator:
                     if values.get(k) is not None and not isinstance(values[k], dict):
                         raise ValueError("invalid optional object")
                 if not self.update_one_userid(account, **values, notify=False, replay=True,
-                                              reference_time=reference):
+                                              reference_time=reference, generation=generation):
                     complete = False
+            except CacheChanged:
+                logging.debug("缓存已更新或正在停止；结束旧快照恢复")
+                return False
             except HARequestError:
-                logging.warning("HA 状态恢复未完成；等待后续本地重试")
+                logging.debug("HA 状态恢复未完成；等待后续本地重试")
                 return False
             except (TypeError, ValueError, KeyError, AttributeError, OverflowError):
                 logging.warning("跳过一个无效的国网缓存账户")
@@ -218,7 +266,7 @@ class SensorUpdator:
         }
         url = self.base_url + API_PATH + sensor_name
         try:
-            response = requests.get(url, headers=headers, timeout=10, allow_redirects=False)
+            response = requests.get(url, headers=headers, timeout=(3, 5), allow_redirects=False)
             if response.status_code == 404:
                 return None
             if response.status_code == 200:
@@ -446,7 +494,7 @@ class SensorUpdator:
         }
         url = self.base_url + API_PATH + sensorName
         try:
-            response = requests.post(url, json=request_body, headers=headers, timeout=15, allow_redirects=False)
+            response = requests.post(url, json=request_body, headers=headers, timeout=(3, 8), allow_redirects=False)
         except requests.RequestException as exc:
             raise HARequestError("HA state write failed") from exc
         if response.status_code in (400, 422):

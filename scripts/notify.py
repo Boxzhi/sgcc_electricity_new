@@ -14,7 +14,7 @@ class PushplusNotify(typ.NamedTuple):
                 title = "电费余额不足提醒"
                 content = (f"您用户号{user_id}的当前电费余额为：{balance}元，请及时充值。" )
                 url = ("http://www.pushplus.plus/send?token="+ token+ "&title="+ title+ "&content="+ content)
-                resp = requests.get(url)
+                resp = requests.get(url, timeout=(3, 10), allow_redirects=False)
                 logging.info(
                     f"用户 {user_id} 当前余额 {balance} 元低于 {BALANCE} 元，已发送通知，请注意查收并及时充值。"
                 )
@@ -29,7 +29,7 @@ class UrlPushNotify(typ.NamedTuple):
         if balance < BALANCE :
             url = os.getenv("PUSH_URL")
             full_url = f"{url}"
-            resp = requests.post(full_url, json={"user_id": user_id, "balance": balance})
+            resp = requests.post(full_url, json={"user_id": user_id, "balance": balance}, timeout=(3, 10), allow_redirects=False)
             logging.info(
                 f"用户 {user_id} 当前余额 {balance} 元低于 {BALANCE} 元，已发送通知，请注意查收并及时充值。"
             )

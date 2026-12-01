@@ -6,6 +6,7 @@ on:
       - 'luxe/stage4-cache-replay'
       - 'luxe/stage5-ha-reconnect'
       - 'luxe/stage6-entity-integrity'
+      - 'luxe/stage7-runtime-isolation'
       - 'luxe/1.0.0-preview.1'
   workflow_dispatch:
 

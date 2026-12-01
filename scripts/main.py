@@ -7,6 +7,9 @@ import time
 import schedule
 import json
 import random
+import signal as os_signal
+import threading
+from runtime_support import RecoveryWorker, RedactingFormatter
 from error_watcher import ErrorWatcher
 from sensor_updator import SensorUpdator
 from ha_connection import HAConnectionMonitor, RecoverySignal
@@ -39,7 +42,6 @@ def main():
 
     try:
         PHONE_NUMBER = os.getenv("PHONE_NUMBER")
-        logging.info(f"读取环境变量 PHONE_NUMBER : {PHONE_NUMBER}")
         PASSWORD = os.getenv("PASSWORD")
         HASS_URL = os.getenv("HASS_URL")
         JOB_START_TIME = os.getenv("JOB_START_TIME","07:00" ).strip('"').strip("'")
@@ -60,20 +62,23 @@ def main():
     logging.info(f"开始初始化 ErrorWatcher")
     ErrorWatcher.init(root_dir='/data/errors')
     logging.info(f'ErrorWatcher 初始化完成！')
-    fetcher = DataFetcher(PHONE_NUMBER, PASSWORD)
-    updator = SensorUpdator()
+    shutdown = threading.Event()
+    recovery_signal = RecoverySignal()
+    fetcher = DataFetcher(PHONE_NUMBER, PASSWORD, on_cached=recovery_signal.request,
+                          should_stop=shutdown.is_set)
+    updator = SensorUpdator(should_stop=shutdown.is_set)
 
     # 生成随机延迟时间（-10分钟到+10分钟）
     random_delay_minutes = random.randint(-10, 10)
     parsed_time = datetime.strptime(JOB_START_TIME, "%H:%M") + timedelta(minutes=random_delay_minutes)
-    logging.info(f"当前登录用户名为 {PHONE_NUMBER}，Home Assistant 地址为 {HASS_URL}，程序将每天在 {parsed_time.strftime('%H:%M')} 执行。")
+    logging.info("国网定时采集已配置")
 
     # 添加随机延迟
     next_run_time = parsed_time + timedelta(hours=12)
 
-    logging.info(f'立即执行任务！下次运行时间为每天 {parsed_time.strftime("%H:%M")} 和 {next_run_time.strftime("%H:%M")}')
-    schedule.every().day.at(parsed_time.strftime("%H:%M")).do(run_task, fetcher)
-    schedule.every().day.at(next_run_time.strftime("%H:%M")).do(run_task, fetcher)
+    logging.info(f'下次运行时间为每天 {parsed_time.strftime("%H:%M")} 和 {next_run_time.strftime("%H:%M")}')
+    schedule.every().day.at(parsed_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
+    schedule.every().day.at(next_run_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
 
     # 重发缓存到 HA 的间隔（分钟），默认 60 分钟，用于防止 HA 重启后数据丢失
     CACHE_REPUBLISH_INTERVAL = int(os.getenv("CACHE_REPUBLISH_INTERVAL", "60"))
@@ -81,17 +86,29 @@ def main():
     recovery = RecoveryController(lambda: restore_cached_states(updator),
                                   interval=min(60, max(1, CACHE_REPUBLISH_INTERVAL) * 60))
 
-    # WebSocket monitors HA independently; only the scheduler thread publishes states.
-    signal = RecoverySignal()
-    monitor = HAConnectionMonitor(HASS_URL, os.getenv("HASS_TOKEN"), signal)
-    monitor.start()
+    # Keep the synchronous browser/SQLite collector on its original thread.
+    # Only the recovery worker publishes HA states in the production runtime.
+    monitor = HAConnectionMonitor(HASS_URL, os.getenv("HASS_TOKEN"), recovery_signal)
+    worker = RecoveryWorker(recovery, recovery_signal, shutdown=shutdown)
+
+    def request_shutdown(signum, frame):
+        shutdown.set()
+
+    previous = {sig: os_signal.signal(sig, request_shutdown)
+                for sig in (os_signal.SIGTERM, os_signal.SIGINT)}
     try:
-        while True:
-            recovery.tick(trigger=signal.take())
+        worker.start()
+        monitor.start()
+        while not shutdown.is_set():
             schedule.run_pending()
-            time.sleep(1)
+            shutdown.wait(1)
     finally:
+        shutdown.set()
         monitor.stop()
+        if not worker.stop():
+            logging.warning("国网恢复线程尚未退出；进程退出时结束")
+        for sig, handler in previous.items():
+            os_signal.signal(sig, handler)
 
 
 def restore_cached_states(updator: SensorUpdator):
@@ -102,17 +119,22 @@ def restore_cached_states(updator: SensorUpdator):
         return False
 
 
-def run_task(data_fetcher: DataFetcher):
+def run_task(data_fetcher: DataFetcher, shutdown=None):
+    if shutdown is not None and shutdown.is_set():
+        return
+    data_fetcher.begin_collection()
     for retry_times in range(1, RETRY_TIMES_LIMIT + 1):
+        if shutdown is not None and shutdown.is_set():
+            return
         try:
             data_fetcher.fetch()
             return
         except RuntimeError as e:
             # LLM 配置错误等不可恢复错误，立即退出
-            logging.error(f"致命错误，程序退出: {e}")
+            logging.error("采集任务致命错误（%s），程序退出", type(e).__name__)
             sys.exit(1)
         except Exception as e:
-            logging.error(f"状态刷新任务失败，原因是 [{e}]，还剩 {RETRY_TIMES_LIMIT - retry_times} 次重试机会。")
+            logging.error("采集任务失败（%s），剩余 %d 次重试", type(e).__name__, RETRY_TIMES_LIMIT - retry_times)
             continue
 
 def logger_init(level: str):
@@ -121,7 +143,7 @@ def logger_init(level: str):
     # 清除已有 handler（避免 basicConfig 自动添加的默认 handler 导致日志重复）
     logger.handlers.clear()
     logging.getLogger("urllib3").setLevel(logging.CRITICAL)
-    format = logging.Formatter("%(asctime)s  [%(levelname)-8s] ---- %(message)s", "%Y-%m-%d %H:%M:%S")
+    format = RedactingFormatter("%(asctime)s  [%(levelname)-8s] ---- %(message)s", "%Y-%m-%d %H:%M:%S")
     sh = logging.StreamHandler(stream=sys.stdout)
     sh.setFormatter(format)
     logger.addHandler(sh)

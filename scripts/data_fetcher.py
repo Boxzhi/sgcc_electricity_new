@@ -41,12 +41,14 @@ def _get_cloak_launch():
 
 class DataFetcher:
 
-    def __init__(self, username: str, password: str):
+    def __init__(self, username: str, password: str, *, on_cached=None, should_stop=None):
         if 'PYTHON_IN_DOCKER' not in os.environ:
             import dotenv
             dotenv.load_dotenv(verbose=True)
         self._username = username
         self._password = password
+        self._should_stop = should_stop or (lambda: False)
+        self._updator = SensorUpdator(on_cached=on_cached, should_stop=self._should_stop)
 
         self.DRIVER_IMPLICITY_WAIT_TIME = int(os.getenv("DRIVER_IMPLICITY_WAIT_TIME", 60))
         self.RETRY_TIMES_LIMIT = int(os.getenv("RETRY_TIMES_LIMIT", 5))
@@ -660,7 +662,7 @@ class DataFetcher:
                 self._click_button(page, "xpath=" + '//*[@id="login_box"]/div[1]/div[1]/div[3]/span')
                 els = page.query_selector_all('.el-input__inner')
                 els[2].fill(self._username)
-                logging.info(f"已输入用户名: {self._username}\r")
+                logging.info("已输入登录用户名")
 
                 # ── 步骤1：点击「发送验证码」──
                 self._click_button(page, "xpath=" + '//*[@id="login_box"]/div[2]/div[2]/form/div[1]/div[2]/div[2]/div/a')
@@ -730,7 +732,7 @@ class DataFetcher:
                 els[0].click()
                 self._random_delay(0.3, 0.8)
                 els[0].fill(self._username)
-                logging.info(f"已输入用户名: {self._username}\r")
+                logging.info("已输入登录用户名")
                 self._random_delay(0.5, 1.2)
                 els[1].click()
                 self._random_delay(0.3, 0.8)
@@ -925,7 +927,33 @@ class DataFetcher:
     # “整张验证码截图 + 坐标点击”方案，且使用专门面向文字顺序任务的提示词。
     # ──────────────────────────────────────────────────────────────
 
+    def begin_collection(self):
+        self._updator.begin_collection()
+
     def fetch(self):
+        if self._should_stop():
+            return
+        try:
+            return self._fetch_impl()
+        finally:
+            self._close_collection_resources()
+
+    def _close_collection_resources(self):
+        try:
+            ErrorWatcher.instance().set_page(None)
+        except Exception:
+            pass
+        for attr, method in (("_browser", "close"), ("_pw", "stop")):
+            resource = getattr(self, attr, None)
+            setattr(self, attr, None)
+            if resource is not None:
+                try:
+                    getattr(resource, method)()
+                except Exception as exc:
+                    logging.debug("采集资源释放异常（%s）", type(exc).__name__)
+        self._context = self._page = None
+
+    def _fetch_impl(self):
         try:
             self._browser, self._context, self._page = self._setup_browser()
         except Exception as e:
@@ -933,7 +961,7 @@ class DataFetcher:
             raise
         ErrorWatcher.instance().set_page(self._page)
         self._random_delay(1, 3)
-        updator = SensorUpdator()
+        updator = self._updator
 
         # Cookie 验证已禁用，每次均走完整登录流程
         cookie_valid = False
@@ -952,10 +980,7 @@ class DataFetcher:
                     if not self._login(self._page):
                         raise Exception("login failed")
             except Exception as e:
-                logging.error(f"Login error: {e}")
-                self._browser.close()
-                if getattr(self, '_pw', None):
-                    self._pw.stop()
+                logging.error("国网登录失败（%s）", type(e).__name__)
                 raise
             logging.info("Logged in")
             # 登录成功后保存 Cookie
@@ -968,6 +993,8 @@ class DataFetcher:
         time.sleep(self.RETRY_WAIT_TIME_OFFSET_UNIT)
         user_id_list = self._get_user_ids()
         for userid_index, user_id in enumerate(user_id_list):
+            if self._should_stop():
+                break
             try:
                 self._random_delay(1, 3)
                 self._page.goto(BALANCE_URL)
@@ -983,10 +1010,9 @@ class DataFetcher:
                     tou_data=td, enhanced_balance=eb, bill_tou_data=bt)
                 time.sleep(self.RETRY_WAIT_TIME_OFFSET_UNIT)
             except Exception as e:
+                logging.warning("单个国网账户采集或缓存提交失败（%s）", type(e).__name__)
                 continue
-        self._browser.close()
-        if getattr(self, '_pw', None):
-            self._pw.stop()
+
     def _get_current_userid(self) -> str:
         """读取当前页面的用户户号（兼容多种页面布局）"""
         # 方式一：从"用电户号"标签中读取
@@ -1095,8 +1121,6 @@ class DataFetcher:
             logging.info(f"[{user_id}] 电费余额: {balance} 元")
 
         user_name = self._user_name_map.get(user_id, "")
-        if user_name:
-            logging.info(f"[{user_id}] 用户名: {user_name}")
 
         logging.info(f"[{user_id}] 正在切换到用电量页面...")
         self._page.goto(ELECTRIC_USAGE_URL)
@@ -1552,7 +1576,7 @@ class DataFetcher:
 
         try:
             self.db.upsert_user(user_id, self._username, user_name)
-            logging.info(f"[{user_id}] 用户信息已更新 (user_name={user_name})")
+            logging.info("国网账户信息已更新")
 
             # 写入余额日志
             if balance is not None:
