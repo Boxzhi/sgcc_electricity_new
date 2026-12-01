@@ -39,9 +39,17 @@ class PackagingTests(unittest.TestCase):
         private.mkdir()
         (private/"options.json").write_bytes(f.opt.read_bytes())
         before={p.name:p.read_bytes() for p in f.out.iterdir()}
-        self.assertFalse(check_startup(private,f.db,input_bundle=f.out))
-        self.assertEqual((private/"sgcc_cache.json").read_bytes(),f.cache.read_bytes())
-        self.assertEqual(before,{p.name:p.read_bytes() for p in f.out.iterdir()})
+        try:
+            for p in f.out.iterdir():
+                p.chmod(0o400)
+            f.out.chmod(0o500)
+            self.assertFalse(check_startup(private,f.db,input_bundle=f.out))
+            self.assertEqual((private/"sgcc_cache.json").read_bytes(),f.cache.read_bytes())
+            self.assertEqual(before,{p.name:p.read_bytes() for p in f.out.iterdir()})
+        finally:
+            f.out.chmod(0o700)
+            for p in f.out.iterdir():
+                p.chmod(0o600)
 
     def test_upstream_publish_workflows_removed(self):
         for name in ("docker-image.yml","docker-image-test.yml"):

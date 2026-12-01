@@ -143,6 +143,10 @@ def snapshot_database(source, target, accounts):
     with closing(sqlite3.connect(source.resolve().as_uri() + '?mode=ro', uri=True, timeout=5)) as src:
         with closing(sqlite3.connect(target, timeout=5)) as dst:
             src.backup(dst)
+            # Only the backup copy is changed. A standalone DELETE-mode snapshot
+            # can be inspected on a read-only bind mount without WAL/SHM sidecars.
+            if dst.execute("PRAGMA journal_mode=DELETE").fetchone()[0].lower() != "delete":
+                raise MigrationError("Unable to finalize standalone database snapshot")
             if dst.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
                 raise MigrationError('SQLite integrity check failed')
             tables = {r[0] for r in dst.execute("SELECT name FROM sqlite_master WHERE type='table'")}

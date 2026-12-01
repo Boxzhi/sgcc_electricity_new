@@ -4,7 +4,7 @@ Do not run on the production HA environment yet. Python >=3.11 is required. Use 
 
 Prepare: python tools/luxe_migration.py prepare --options OLD_OPTIONS --cache OLD_CACHE --database OLD_DB --output NEW_PRIVATE_DIRECTORY
 
-The tool copies options and cache byte-for-byte, validates the known legacy schema, and creates a read-only-source SQLite backup including committed WAL transactions. Existing targets are not overwritten. The manifest contains checksums and aggregate counts, not acquisition-time assertions. The original database remains in place.
+The tool copies options and cache byte-for-byte, validates the known legacy schema, and creates a read-only-source SQLite backup including committed WAL transactions. Only the backup copy is finalized in DELETE journal mode so that read-only migration mounts never need WAL/SHM sidecars; the source journal mode is unchanged. Existing targets are not overwritten. The manifest contains checksums and aggregate counts, not acquisition-time assertions. The original database remains in place.
 
 After the new add-on is installed and stopped, apply the options through a supported Supervisor mechanism (to be integrated and verified in the HA deployment stage). Do not overwrite Supervisor-managed options.json directly.
 

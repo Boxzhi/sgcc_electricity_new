@@ -45,7 +45,11 @@ class MigrationTests(unittest.TestCase):
         for src, name in ((self.opt, 'options.json'), (self.cache, 'sgcc_cache.json')):
             self.assertEqual(src.read_bytes(), (self.out / name).read_bytes())
         with sqlite3.connect(self.out / 'sgcc_usage.db') as dst:
+            self.assertEqual(dst.execute('PRAGMA journal_mode').fetchone()[0], 'delete')
             self.assertEqual(dst.execute('SELECT * FROM daily11115282').fetchall(), [('2026-11-29', 0.0)])
+        self.assertEqual(self.conn.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+        self.assertFalse((self.out / 'sgcc_usage.db-wal').exists())
+        self.assertFalse((self.out / 'sgcc_usage.db-shm').exists())
         self.assertEqual(self.out.stat().st_mode & 0o777, 0o700)
         for p in self.out.iterdir():
             self.assertEqual(p.stat().st_mode & 0o777, 0o600)
