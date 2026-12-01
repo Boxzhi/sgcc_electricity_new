@@ -12,6 +12,7 @@ ENV VERSION=${VERSION}
 ENV PYTHON_IN_DOCKER='PYTHON_IN_DOCKER'
 
 COPY scripts/* /app/
+COPY tools/luxe_migration.py /app/tools/luxe_migration.py
 WORKDIR /app
 
 # Stage 1: system dependencies (keep apt lists for playwright install-deps)

@@ -7,6 +7,7 @@ on:
       - 'luxe/stage5-ha-reconnect'
       - 'luxe/stage6-entity-integrity'
       - 'luxe/stage7-runtime-isolation'
+      - 'luxe/stage8-release-audit'
       - 'luxe/1.0.0-preview.1'
   workflow_dispatch:
 
@@ -24,6 +25,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install requests==2.31.0 websocket-client==1.9.0
+      - run: python -m pip install requests==2.31.0 websocket-client==1.9.0 websockets==15.0.1
       - run: python -m compileall -q scripts tools tests
       - run: python -m unittest discover -s tests -v

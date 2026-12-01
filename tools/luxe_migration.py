@@ -54,7 +54,7 @@ def number(value):
 
 
 def validate_options(options):
-    allowed = set(STRINGS + OPTIONAL_STRINGS + NUMBERS + BOOLS + ('CACHE_REPUBLISH_INTERVAL',))
+    allowed = set(STRINGS + OPTIONAL_STRINGS + NUMBERS + BOOLS + ('CACHE_REPUBLISH_INTERVAL', 'MIGRATION_MODE'))
     if set(options) - allowed:
         raise MigrationError('Unsupported option key; extend candidate schema before migration')
     for k in STRINGS:
@@ -75,7 +75,7 @@ def validate_options(options):
         if not options[k].strip():
             raise MigrationError(f'Empty required option: {k}')
     u = urlsplit(options['HASS_URL'])
-    if u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password:
+    if u.scheme not in ('http', 'https') or not u.hostname or u.username or u.password or u.query or u.fragment:
         raise MigrationError('Invalid HA URL')
     if not re.fullmatch(r'(?:[01]\d|2[0-3]):[0-5]\d', options['JOB_START_TIME']):
         raise MigrationError('Invalid job start time')
@@ -83,6 +83,8 @@ def validate_options(options):
         raise MigrationError('Invalid retention')
     if type(options['RETRY_WAIT_TIME_OFFSET_UNIT']) is not int or not 2 <= options['RETRY_WAIT_TIME_OFFSET_UNIT'] <= 30:
         raise MigrationError('Invalid retry interval')
+    if options.get('MIGRATION_MODE', 'verify') not in ('verify', 'active'):
+        raise MigrationError('Invalid migration mode')
     interval = options.get('CACHE_REPUBLISH_INTERVAL', 60)
     if type(interval) is not int or interval <= 0:
         raise MigrationError('Invalid cache interval')
@@ -199,7 +201,7 @@ def import_cache(bundle, candidate_options, target_dir):
             raise MigrationError('Bundle checksum mismatch')
     options = validate_options(load_json((bundle / 'options.json').read_bytes()))
     candidate = validate_options(load_json(candidate_options.read_bytes()))
-    if any(k not in candidate or candidate[k] != v for k, v in options.items()):
+    if any(k not in candidate or candidate[k] != v for k, v in options.items() if k != 'MIGRATION_MODE'):
         raise MigrationError('Candidate options do not match legacy configuration')
     raw = (bundle / 'sgcc_cache.json').read_bytes()
     active = validate_cache(load_json(raw), options)

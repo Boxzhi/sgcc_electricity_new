@@ -25,9 +25,12 @@ def main():
         # 读取 .env 文件
         import dotenv
         dotenv.load_dotenv(verbose=True)
+    collection_enabled = True
+    addon_options = None
     if os.path.isfile('/data/options.json'):
         with open('/data/options.json') as f:
             options = json.load(f)
+            addon_options = options
         try:
             for key, value in options.items():
                 os.environ[key] = str(value)
@@ -55,7 +58,16 @@ def main():
         logging.error(f"读取 .env 文件失败，程序将退出，错误信息: {e}。")
         sys.exit()
 
-    logging.info(f"当前仓库版本为 {VERSION}，仓库地址为 https://github.com/ARC-MX/sgcc_electricity_new.git")
+    if addon_options is not None:
+        from pathlib import Path
+        from migration_gate import check_startup
+        try:
+            collection_enabled = check_startup(Path("/data"), Path("/config/sgcc/sgcc_usage.db"))
+        except Exception as exc:
+            logging.error("迁移启动检查未通过（%s）；禁止采集和实体发布", type(exc).__name__)
+            sys.exit(1)
+        logging.info("迁移启动检查通过；国网采集%s", "已启用" if collection_enabled else "暂禁用")
+    logging.info(f"当前仓库版本为 {VERSION}，仓库地址为 https://github.com/Boxzhi/sgcc_electricity_new.git")
     current_datetime = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     logging.info(f"当前日期为 {current_datetime}。")
 
@@ -64,8 +76,8 @@ def main():
     logging.info(f'ErrorWatcher 初始化完成！')
     shutdown = threading.Event()
     recovery_signal = RecoverySignal()
-    fetcher = DataFetcher(PHONE_NUMBER, PASSWORD, on_cached=recovery_signal.request,
-                          should_stop=shutdown.is_set)
+    fetcher = (DataFetcher(PHONE_NUMBER, PASSWORD, on_cached=recovery_signal.request,
+                           should_stop=shutdown.is_set) if collection_enabled else None)
     updator = SensorUpdator(should_stop=shutdown.is_set)
 
     # 生成随机延迟时间（-10分钟到+10分钟）
@@ -76,9 +88,12 @@ def main():
     # 添加随机延迟
     next_run_time = parsed_time + timedelta(hours=12)
 
-    logging.info(f'下次运行时间为每天 {parsed_time.strftime("%H:%M")} 和 {next_run_time.strftime("%H:%M")}')
-    schedule.every().day.at(parsed_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
-    schedule.every().day.at(next_run_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
+    if collection_enabled:
+        logging.info(f'下次运行时间为每天 {parsed_time.strftime("%H:%M")} 和 {next_run_time.strftime("%H:%M")}')
+        schedule.every().day.at(parsed_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
+        schedule.every().day.at(next_run_time.strftime("%H:%M")).do(run_task, fetcher, shutdown)
+    else:
+        logging.info("迁移验证模式：仅恢复本地实体，禁止国网采集")
 
     # 重发缓存到 HA 的间隔（分钟），默认 60 分钟，用于防止 HA 重启后数据丢失
     CACHE_REPUBLISH_INTERVAL = int(os.getenv("CACHE_REPUBLISH_INTERVAL", "60"))

@@ -8,7 +8,7 @@ arch:
   - amd64
 host_network: true
 startup: application
-boot: auto
+boot: manual
 init: false
 image: "registry.cn-hangzhou.aliyuncs.com/arcw/sgcc_electricity-{arch}"
 map:
@@ -21,13 +21,14 @@ options:
   PHONE_NUMBER: ""
   PASSWORD: ""  
   IGNORE_USER_ID: "xxxx,xxxx"
-  ENABLE_DATABASE_STORAGE: false
-  DB_NAME: "homeassistant.db"
+  ENABLE_DATABASE_STORAGE: true
+  DB_TYPE: "sqlite"
+  DB_NAME: "../config/sgcc/sgcc_usage.db"
   HASS_URL: "http://homeassistant.local:8123/"
   HASS_TOKEN: ""
   JOB_START_TIME: "07:00"
   RETRY_WAIT_TIME_OFFSET_UNIT: 15
-  DATA_RETENTION_DAYS: 7
+  DATA_RETENTION_DAYS: 730
   RECHARGE_NOTIFY: false
   BALANCE: 5.0
   PUSHPLUS_TOKEN: "xxxx,xxxx"
@@ -35,14 +36,16 @@ options:
   LLM_BASE_URL: ""
   LLM_MODEL: ""
   CACHE_REPUBLISH_INTERVAL: 60
+  MIGRATION_MODE: verify
 schema:
   PHONE_NUMBER: str
   PASSWORD: password
   IGNORE_USER_ID: str
   ENABLE_DATABASE_STORAGE: bool
+  DB_TYPE: list(sqlite)
   DB_NAME: str
   HASS_URL: url
-  HASS_TOKEN: str
+  HASS_TOKEN: password
   JOB_START_TIME: str
   RETRY_WAIT_TIME_OFFSET_UNIT: int(2,30)
   DATA_RETENTION_DAYS: int
@@ -52,4 +55,5 @@ schema:
   LLM_API_KEY: password
   LLM_BASE_URL: str?
   LLM_MODEL: str?
-  CACHE_REPUBLISH_INTERVAL: int?
+  CACHE_REPUBLISH_INTERVAL: int(1,1440)?
+  MIGRATION_MODE: list(verify|active)
