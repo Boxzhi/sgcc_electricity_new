@@ -14,6 +14,10 @@ class HARequestError(RuntimeError):
     """HA unavailable or rejected a state request; never a reason to fetch SGCC."""
 
 
+class EntityRejected(HARequestError):
+    """HA rejected an individual state payload (400/422)."""
+
+
 def valid_period(value, yearly=False):
     pattern = r"[0-9]{4}" if yearly else r"[0-9]{4}-(?:0[1-9]|1[0-2])"
     return value is not None and re.fullmatch(pattern, str(value)) is not None
@@ -50,34 +54,50 @@ class SensorUpdator:
 
 
     def update_one_userid(self, user_id: str, balance: float, last_daily_date: str, last_daily_usage: float, yearly_charge: float, yearly_usage: float, month_charge: float, month_usage: float, tou_data: dict = None, enhanced_balance: dict = None, bill_tou_data: dict = None, notify=True, *, replay=False, reference_time=None):
-        logging.info(f"[{user_id}] 开始更新 Home Assistant 传感器数据...")
+        if not replay:
+            logging.info("开始更新 Home Assistant 国网传感器数据")
         reference_time = reference_time or datetime.now()
         if not replay:
             self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time)
         postfix = f"_{user_id[-4:]}"
+        counts = {"updated": 0, "unchanged": 0, "failed": 0}
+
+        def publish(name, body, *, volatile_reset=False):
+            try:
+                outcome = self._publish_state(name, body, volatile_reset=volatile_reset)
+                counts[outcome] += 1
+            except EntityRejected:
+                counts["failed"] += 1
+                if not replay:
+                    raise
+                logging.warning("HA 拒绝单个国网实体 %s；继续检查其余实体", name)
+
         if balance is not None:
             if not replay and notify and self.balance_notify is not None:
                 self.balance_notify(user_id, balance)
-            self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time)
+            self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time, publish=publish)
         if last_daily_usage is not None:
-            self.update_last_daily_usage(postfix, last_daily_date, last_daily_usage)
+            self.update_last_daily_usage(postfix, last_daily_date, last_daily_usage, publish=publish)
         if yearly_usage is not None:
-            self.update_yearly_data(postfix, yearly_usage, usage=True, reference_time=reference_time, source_year=(tou_data or {}).get("year"))
+            self.update_yearly_data(postfix, yearly_usage, usage=True, reference_time=reference_time, source_year=(tou_data or {}).get("year"), publish=publish)
         if yearly_charge is not None:
-            self.update_yearly_data(postfix, yearly_charge, reference_time=reference_time, source_year=(tou_data or {}).get("year"))
+            self.update_yearly_data(postfix, yearly_charge, reference_time=reference_time, source_year=(tou_data or {}).get("year"), publish=publish)
         if month_usage is not None:
-            self.update_month_data(postfix, month_usage, usage=True, reference_time=reference_time, source_month=self._source_month(tou_data))
+            self.update_month_data(postfix, month_usage, usage=True, reference_time=reference_time, source_month=self._source_month(tou_data), publish=publish)
         if month_charge is not None:
-            self.update_month_data(postfix, month_charge, reference_time=reference_time, source_month=self._source_month(tou_data))
+            self.update_month_data(postfix, month_charge, reference_time=reference_time, source_month=self._source_month(tou_data), publish=publish)
 
         # 分时电量传感器（优先用账单数据，更准确）
-        self._update_tou_sensors(postfix, tou_data, bill_tou_data, reference_time=reference_time)
+        self._update_tou_sensors(postfix, tou_data, bill_tou_data, reference_time=reference_time, publish=publish)
 
         # 应交金额传感器
         if enhanced_balance and enhanced_balance.get("amount_due") is not None:
-            self.update_prepay_balance(postfix, enhanced_balance["amount_due"], reference_time=reference_time)
+            self.update_prepay_balance(postfix, enhanced_balance["amount_due"], reference_time=reference_time, publish=publish)
 
-        logging.info(f"[{user_id}] Home Assistant 传感器数据更新完成!")
+        logger = logging.info if counts["updated"] or counts["failed"] or not replay else logging.debug
+        logger("国网实体检查：更新 %d，正常 %d，失败 %d",
+               counts["updated"], counts["unchanged"], counts["failed"])
+        return counts["failed"] == 0 and (counts["updated"] + counts["unchanged"]) > 0
 
     def _get_cache_file(self):
         from const import get_data_dir
@@ -180,8 +200,9 @@ class SensorUpdator:
                 for k in ("tou_data", "enhanced_balance", "bill_tou_data"):
                     if values.get(k) is not None and not isinstance(values[k], dict):
                         raise ValueError("invalid optional object")
-                self.update_one_userid(account, **values, notify=False, replay=True,
-                                       reference_time=reference)
+                if not self.update_one_userid(account, **values, notify=False, replay=True,
+                                              reference_time=reference):
+                    complete = False
             except HARequestError:
                 logging.warning("HA 状态恢复未完成；等待后续本地重试")
                 return False
@@ -197,7 +218,7 @@ class SensorUpdator:
         }
         url = self.base_url + API_PATH + sensor_name
         try:
-            response = requests.get(url, headers=headers, timeout=10)
+            response = requests.get(url, headers=headers, timeout=10, allow_redirects=False)
             if response.status_code == 404:
                 return None
             if response.status_code == 200:
@@ -208,41 +229,49 @@ class SensorUpdator:
         except (requests.RequestException, ValueError) as exc:
             raise HARequestError("HA state request failed") from exc
 
-    def should_update(self, sensor_name, new_state, check_attributes=None):
-        current_state_obj = self.get_sensor_state(sensor_name)
-        if not current_state_obj:
+    def should_update(self, sensor_name, new_state, check_attributes=None, *, volatile_reset=False):
+        current = self.get_sensor_state(sensor_name)
+        if not current:
             return True
-
-        # 检查状态
         try:
-            current_state = current_state_obj.get('state')
-            if current_state in ['unknown', 'unavailable', None]:
+            if abs(cache_number(current.get("state")) - cache_number(new_state)) > 0.001:
                 return True
-
-            curr_val = float(current_state)
-            new_val = float(new_state)
-            if abs(curr_val - new_val) > 0.001:
-                return True
-        except (ValueError, TypeError):
-            # 如果无法作为浮点数比较，则假定不同
+        except (ValueError, TypeError, OverflowError):
             return True
 
-        # 如需则检查属性
-        if check_attributes:
-            curr_attrs = current_state_obj.get('attributes', {})
-            for k, v in check_attributes.items():
-                # 转换为字符串进行比较以避免类型不匹配
-                if str(curr_attrs.get(k)) != str(v):
+        attributes = current.get("attributes")
+        if not isinstance(attributes, dict):
+            return True
+        for key, expected in (check_attributes or {}).items():
+            actual = attributes.get(key)
+            if key == "last_reset" and volatile_reset:
+                # Monetary last_reset is not a billing period. Keep an existing valid timestamp
+                # for unchanged readings, but restore it if absent or malformed.
+                try:
+                    datetime.strptime(str(actual), "%Y-%m-%d, %H:%M:%S")
+                except (TypeError, ValueError):
                     return True
-
+                continue
+            if key == "amount_due":
+                try:
+                    if abs(cache_number(actual) - cache_number(expected)) > 0.001:
+                        return True
+                    continue
+                except (ValueError, TypeError, OverflowError):
+                    return True
+            if key not in attributes or str(actual) != str(expected):
+                return True
         return False
 
-    def update_last_daily_usage(self, postfix: str, last_daily_date: str, sensorState: float):
-        sensorName = DAILY_USAGE_SENSOR_NAME + postfix
+    def _publish_state(self, name, body, *, volatile_reset=False):
+        if not self.should_update(name, body["state"], body["attributes"],
+                                  volatile_reset=volatile_reset):
+            return "unchanged"
+        self.send_url(name, body)
+        return "updated"
 
-        if not self.should_update(sensorName, sensorState, {"last_reset": last_daily_date}):
-             logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-             return
+    def update_last_daily_usage(self, postfix: str, last_daily_date: str, sensorState: float, *, publish=None):
+        sensorName = DAILY_USAGE_SENSOR_NAME + postfix
 
         request_body = {
             "state": sensorState,
@@ -256,18 +285,10 @@ class SensorUpdator:
             },
         }
 
-        self.send_url(sensorName, request_body)
-        logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {sensorState} kWh")
+        (publish or self._publish_state)(sensorName, request_body)
 
-    def update_balance(self, postfix: str, sensorState: float, enhanced_balance: dict = None, *, reference_time=None):
+    def update_balance(self, postfix: str, sensorState: float, enhanced_balance: dict = None, *, reference_time=None, publish=None):
         sensorName = BALANCE_SENSOR_NAME + postfix
-        expected = {}
-        if enhanced_balance and enhanced_balance.get("amount_due") is not None:
-            expected["amount_due"] = enhanced_balance["amount_due"]
-
-        if not self.should_update(sensorName, sensorState, expected):
-             logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-             return
 
         last_reset = (reference_time or datetime.now()).strftime("%Y-%m-%d, %H:%M:%S")
         attributes = {
@@ -287,10 +308,9 @@ class SensorUpdator:
             "attributes": attributes,
         }
 
-        self.send_url(sensorName, request_body)
-        logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {sensorState} CNY")
+        (publish or self._publish_state)(sensorName, request_body, volatile_reset=True)
 
-    def update_month_data(self, postfix: str, sensorState: float, usage=False, *, reference_time=None, source_month=None):
+    def update_month_data(self, postfix: str, sensorState: float, usage=False, *, reference_time=None, source_month=None, publish=None):
         sensorName = (
             MONTH_USAGE_SENSOR_NAME + postfix
             if usage
@@ -300,10 +320,6 @@ class SensorUpdator:
         first_day_of_current_month = current_date.replace(day=1)
         last_day_of_previous_month = first_day_of_current_month - timedelta(days=1)
         last_reset = str(source_month) if valid_period(source_month) else last_day_of_previous_month.strftime("%Y-%m")
-
-        if not self.should_update(sensorName, sensorState, {"last_reset": last_reset}):
-             logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-             return
 
         request_body = {
             "state": sensorState,
@@ -317,10 +333,9 @@ class SensorUpdator:
             },
         }
 
-        self.send_url(sensorName, request_body)
-        logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {sensorState} {'kWh' if usage else 'CNY'}")
+        (publish or self._publish_state)(sensorName, request_body)
 
-    def update_yearly_data(self, postfix: str, sensorState: float, usage=False, *, reference_time=None, source_year=None):
+    def update_yearly_data(self, postfix: str, sensorState: float, usage=False, *, reference_time=None, source_year=None, publish=None):
         sensorName = (
             YEARLY_USAGE_SENSOR_NAME + postfix
             if usage
@@ -328,10 +343,6 @@ class SensorUpdator:
         )
         reference = reference_time or datetime.now()
         last_reset = str(source_year) if valid_period(source_year, yearly=True) else str(reference.year - (reference.month == 1))
-
-        if not self.should_update(sensorName, sensorState, {"last_reset": last_reset}):
-             logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-             return
 
         request_body = {
             "state": sensorState,
@@ -344,10 +355,9 @@ class SensorUpdator:
                 "state_class": "total_increasing",
             },
         }
-        self.send_url(sensorName, request_body)
-        logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {sensorState} {'kWh' if usage else 'CNY'}")
+        (publish or self._publish_state)(sensorName, request_body)
 
-    def _update_tou_sensors(self, postfix: str, tou_data: dict = None, bill_tou_data: dict = None, *, reference_time=None):
+    def _update_tou_sensors(self, postfix: str, tou_data: dict = None, bill_tou_data: dict = None, *, reference_time=None, publish=None):
         """更新月度分时电量传感器（谷/平/峰/尖）。
 
         优先使用账单数据（bill_tou_data），更准确；
@@ -397,9 +407,6 @@ class SensorUpdator:
             if not value or value <= 0:
                 continue
             sensorName = sensor_base + postfix
-            if not self.should_update(sensorName, value, {"last_reset": last_reset}):
-                logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-                continue
             request_body = {
                 "state": value,
                 "unique_id": sensorName,
@@ -412,15 +419,11 @@ class SensorUpdator:
                     "friendly_name": f"月度{label}时电量",
                 },
             }
-            self.send_url(sensorName, request_body)
-            logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {value} kWh ({label})")
+            (publish or self._publish_state)(sensorName, request_body)
 
-    def update_prepay_balance(self, postfix: str, sensorState: float, *, reference_time=None):
+    def update_prepay_balance(self, postfix: str, sensorState: float, *, reference_time=None, publish=None):
         """更新预付费余额传感器"""
         sensorName = PREPAY_BALANCE_SENSOR_NAME + postfix
-        if not self.should_update(sensorName, sensorState):
-            logging.info(f"跳过 {sensorName} 的更新，状态相同。")
-            return
         last_reset = (reference_time or datetime.now()).strftime("%Y-%m-%d, %H:%M:%S")
         request_body = {
             "state": sensorState,
@@ -434,8 +437,7 @@ class SensorUpdator:
                 "friendly_name": "预付费余额",
             },
         }
-        self.send_url(sensorName, request_body)
-        logging.info(f"Home Assistant 传感器 {sensorName} 状态已更新: {sensorState} CNY")
+        (publish or self._publish_state)(sensorName, request_body, volatile_reset=True)
 
     def send_url(self, sensorName, request_body):
         headers = {
@@ -444,8 +446,10 @@ class SensorUpdator:
         }
         url = self.base_url + API_PATH + sensorName
         try:
-            response = requests.post(url, json=request_body, headers=headers, timeout=15)
+            response = requests.post(url, json=request_body, headers=headers, timeout=15, allow_redirects=False)
         except requests.RequestException as exc:
             raise HARequestError("HA state write failed") from exc
+        if response.status_code in (400, 422):
+            raise EntityRejected(f"HA rejected entity: HTTP {response.status_code}")
         if response.status_code not in (200, 201):
             raise HARequestError(f"HA POST rejected: HTTP {response.status_code}")

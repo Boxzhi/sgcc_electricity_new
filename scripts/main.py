@@ -10,6 +10,7 @@ import random
 from error_watcher import ErrorWatcher
 from sensor_updator import SensorUpdator
 from ha_connection import HAConnectionMonitor, RecoverySignal
+from recovery_controller import RecoveryController
 
 from datetime import datetime,timedelta
 from const import *
@@ -76,7 +77,9 @@ def main():
 
     # 重发缓存到 HA 的间隔（分钟），默认 60 分钟，用于防止 HA 重启后数据丢失
     CACHE_REPUBLISH_INTERVAL = int(os.getenv("CACHE_REPUBLISH_INTERVAL", "60"))
-    schedule.every(CACHE_REPUBLISH_INTERVAL).minutes.do(restore_cached_states, updator)
+    # Integrity checks supersede the hourly replay; preserve the configured interval as an upper bound.
+    recovery = RecoveryController(lambda: restore_cached_states(updator),
+                                  interval=min(60, max(1, CACHE_REPUBLISH_INTERVAL) * 60))
 
     # WebSocket monitors HA independently; only the scheduler thread publishes states.
     signal = RecoverySignal()
@@ -84,8 +87,7 @@ def main():
     monitor.start()
     try:
         while True:
-            if signal.take():
-                restore_cached_states(updator)
+            recovery.tick(trigger=signal.take())
             schedule.run_pending()
             time.sleep(1)
     finally:
@@ -94,10 +96,10 @@ def main():
 
 def restore_cached_states(updator: SensorUpdator):
     try:
-        if not updator.republish():
-            logging.warning("本地缓存恢复未全部成功；保留现有国网采集计划。")
+        return updator.republish()
     except Exception:
-        logging.exception("本地缓存恢复异常；不会触发国网登录。")
+        logging.warning("本地缓存恢复异常；不会触发国网登录。")
+        return False
 
 
 def run_task(data_fetcher: DataFetcher):
