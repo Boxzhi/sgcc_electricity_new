@@ -60,3 +60,8 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn("COPY . ",d)
         self.assertIn("COPY tools/luxe_migration.py",d)
         self.assertIn("LUXE_REQUIRE_MIGRATION=1",d)
+
+    def test_playwright_node_runtime_dependency(self):
+        d=(ROOT/"Dockerfile-for-github-action").read_text()
+        self.assertIn("libatomic1",d)
+        self.assertLess(d.index("libatomic1"),d.index("python -m playwright install"))
