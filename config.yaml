@@ -2,7 +2,7 @@ name: "Luxe SGCC Electricity"
 version: "v1.0.0-preview.1"
 slug: "luxe_sgcc_electricity"
 description: "国家电网数据采集、SQLite 持久化与 HA 实体快速恢复（迁移预览版）"
-url: "https://github.com/Boxzhi/sgcc_electricity_new/tree/luxe"
+url: "https://github.com/Boxzhi/sgcc_electricity_new/tree/luxe-release"
 arch:
   - aarch64
   - amd64

@@ -9,6 +9,6 @@ Migration preview for the existing SGCC SQLite fix installation. Do not start tw
 - The release is a prerelease; real HA OS migration, scheduled acquisition and recovery latency require validation.
 
 Install repository (after release and public image validation only):
-https://github.com/Boxzhi/sgcc_electricity_new#luxe
+https://github.com/Boxzhi/sgcc_electricity_new#luxe-release
 
 Read DOCS.md before starting. Keep the original add-on installed for rollback.

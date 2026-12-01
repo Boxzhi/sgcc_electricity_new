@@ -3,7 +3,7 @@
 > **Migration preview — v1.0.0-preview.1.** This fork focuses on SQLite persistence, cache-only HA recovery and safe migration from the existing SQLite repair installation. New installations and MySQL are not supported by this preview add-on.
 
 - Source: [ARC-MX/sgcc_electricity_new](https://github.com/ARC-MX/sgcc_electricity_new); original project renhai-lab. Apache-2.0 license and upstream attribution retained.
-- Add-on repository (only after the prerelease is actually published and image pull verified): `https://github.com/Boxzhi/sgcc_electricity_new#luxe`.
+- Add-on repository (only after the prerelease is actually published and image pull verified): `https://github.com/Boxzhi/sgcc_electricity_new#luxe-release`.
 - Migration and rollback: [DOCS.md](DOCS.md).
 - Candidate changes: [CHANGELOG.md](CHANGELOG.md).
 - Do not install a development branch. Keep the old add-on stopped during candidate operation; no simultaneous production writers. No production credentials or migration bundles belong in GitHub.

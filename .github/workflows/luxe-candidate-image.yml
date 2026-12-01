@@ -7,7 +7,7 @@ permissions:
   contents: read
 concurrency:
   group: luxe-candidate-image
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
   VERSION: v1.0.0-preview.1
