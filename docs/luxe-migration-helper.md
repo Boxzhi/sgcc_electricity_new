@@ -10,7 +10,7 @@ After the new add-on is installed and stopped, apply the options through a suppo
 
 Import: python tools/luxe_migration.py import-cache --bundle PRIVATE_BUNDLE --candidate-options CANDIDATE_OPTIONS --target-dir CANDIDATE_PRIVATE_DATA
 
-The import verifies the bundle checksums, matches legacy options, then atomically installs the cache without replacing a differing existing cache. It does not apply options, modify the database, start the add-on, publish HA states or contact SGCC. The caller must verify that the target is the stopped candidate's private directory and the original writer is stopped before cutover. The helper is not yet wired to a migration startup gate, and the real HA OS access path still needs verification. Future candidate-specific options must be coordinated with this validator.
+The import verifies the bundle checksums, matches legacy options, then atomically installs the cache without replacing a differing existing cache. It does not apply options, modify the database, start the add-on, publish HA states or contact SGCC. The caller must verify that the target is the stopped candidate's private directory and the original writer is stopped before cutover. The candidate startup gate can import the bundle from the read-only app_config mount (/migration_input/migration). Actual HA OS access and supported Supervisor configuration import still need verification in stage 10. Future candidate-specific options must be coordinated with this validator.
 
 Tests: python -m unittest discover -s tests -v
 

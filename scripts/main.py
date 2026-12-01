@@ -27,11 +27,16 @@ def main():
         dotenv.load_dotenv(verbose=True)
     collection_enabled = True
     addon_options = None
+    if os.getenv("LUXE_REQUIRE_MIGRATION") == "1" and not os.path.isfile("/data/options.json"):
+        logging.error("缺少迁移配置；禁止采集和实体发布")
+        sys.exit(1)
     if os.path.isfile('/data/options.json'):
-        with open('/data/options.json') as f:
-            options = json.load(f)
-            addon_options = options
         try:
+            with open('/data/options.json') as f:
+                options = json.load(f)
+            if not isinstance(options, dict):
+                raise ValueError("invalid options")
+            addon_options = options
             for key, value in options.items():
                 os.environ[key] = str(value)
             import const
@@ -40,8 +45,8 @@ def main():
             const.LLM_MODEL = os.getenv('LLM_MODEL', 'Qwen/Qwen3.5-35B-A3B')
             logging.info(f"当前以Homeassistant Add-on 形式运行.")
         except Exception as e:
-            logging.error(f"读取 options.json 文件失败，程序将退出，错误信息: {e}。")
-            sys.exit()
+            logging.error("读取 options.json 文件失败（%s），程序退出", type(e).__name__)
+            sys.exit(1)
 
     try:
         PHONE_NUMBER = os.getenv("PHONE_NUMBER")
@@ -62,7 +67,8 @@ def main():
         from pathlib import Path
         from migration_gate import check_startup
         try:
-            collection_enabled = check_startup(Path("/data"), Path("/config/sgcc/sgcc_usage.db"))
+            collection_enabled = check_startup(Path("/data"), Path("/config/sgcc/sgcc_usage.db"),
+                                               input_bundle=Path("/migration_input/migration"))
         except Exception as exc:
             logging.error("迁移启动检查未通过（%s）；禁止采集和实体发布", type(exc).__name__)
             sys.exit(1)

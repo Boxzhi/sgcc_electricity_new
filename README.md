@@ -1,3 +1,18 @@
+# Luxe SGCC Electricity
+
+> **Migration preview — v1.0.0-preview.1.** This fork focuses on SQLite persistence, cache-only HA recovery and safe migration from the existing SQLite repair installation. New installations and MySQL are not supported by this preview add-on.
+
+- Source: [ARC-MX/sgcc_electricity_new](https://github.com/ARC-MX/sgcc_electricity_new); original project renhai-lab. Apache-2.0 license and upstream attribution retained.
+- Add-on repository (only after the prerelease is actually published and image pull verified): `https://github.com/Boxzhi/sgcc_electricity_new#luxe`.
+- Migration and rollback: [DOCS.md](DOCS.md).
+- Candidate changes: [CHANGELOG.md](CHANGELOG.md).
+- Do not install a development branch. Keep the old add-on stopped during candidate operation; no simultaneous production writers. No production credentials or migration bundles belong in GitHub.
+- HA restart recovery latency and actual scheduled collection remain deployment acceptance gates.
+
+The original upstream README is retained below for attribution and reference; its Docker commands, configuration defaults and registry links refer to upstream, not this candidate.
+
+---
+
 **重要说明：**原作者@renhai-lab 已于2023年10将项目归档，原仓库不再更新。这个版本是在原仓库基础上大幅改动，在此向原作者表达谢意和致敬。验证码识别已经从最开始的在线商业API替换成离线神经网络检测版本，请使用本仓库的同学点个小星星，或者打赏鼓励。
 
 添加微信通知后，我想这基本上就是这个插件的最终形态了，docker镜像压缩到300MB，后续可能只会在网站变动或者出问题才会更新，再次感谢大家的Star。

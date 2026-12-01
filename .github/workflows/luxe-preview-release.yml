@@ -1,0 +1,58 @@
+name: Luxe preview release
+on:
+  push:
+    branches: ['luxe']
+permissions:
+  contents: read
+concurrency:
+  group: luxe-preview-release
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
+  VERSION: v1.0.0-preview.1
+jobs:
+  publish:
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@v3
+      - name: Require anonymous candidate pull
+        run: |
+          set -eu
+          docker buildx imagetools inspect "$IMAGE:candidate-$GITHUB_SHA" --raw > manifest.json
+          jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]' manifest.json
+          docker pull --platform linux/amd64 "$IMAGE:candidate-$GITHUB_SHA"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$GITHUB_SHA"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$VERSION"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish exact tested manifest and prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          candidate="$IMAGE:candidate-$GITHUB_SHA"
+          version="$IMAGE:$VERSION"
+          if docker buildx imagetools inspect "$version" --raw > existing.json 2>/dev/null; then
+            cmp manifest.json existing.json
+          else
+            docker buildx imagetools create -t "$version" "$candidate"
+          fi
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$version" --raw > published.json
+          cmp manifest.json published.json
+          if gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
+          else
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Luxe SGCC Electricity $VERSION" --notes-file docs/luxe-preview-release.md
+          fi

@@ -37,7 +37,7 @@ def inspect_db(path, accounts, *, fingerprint=False):
             return h.hexdigest()
 
 
-def check_startup(private_dir: Path, database: Path):
+def check_startup(private_dir: Path, database: Path, *, input_bundle=None):
     """Return True only for an explicitly activated, previously verified migration.
 
     No grid calls, DB writes or HA calls. Caller must stop the old writer first.
@@ -61,6 +61,8 @@ def check_startup(private_dir: Path, database: Path):
         return True
 
     bundle = private_dir / "migration"
+    if not bundle.exists() and input_bundle is not None:
+        bundle = input_bundle
     # import_cache verifies the manifest, compares every old option, and will never
     # overwrite a different candidate cache. Verify the database before installing.
     original = validate_options(load_json((bundle / "options.json").read_bytes()))

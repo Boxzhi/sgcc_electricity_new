@@ -1,3 +1,16 @@
+# Luxe SGCC Electricity
+
+## v1.0.0-preview.1 (candidate)
+
+- Independent HA reconnect monitor, entity recovery worker and bounded retry.
+- Cache-only recovery; no extra grid login, history writes or balance notification during replay.
+- Compatible SQLite schema/path and legacy options; verified migration bundle and startup gate.
+- Manual boot, verify/active modes, separate GHCR build and release workflow.
+- Native amd64/aarch64 container smoke tests required before publishing.
+- Known limitations: migration preview only; real HA OS cutover, grid acquisition and recovery latency not yet validated.
+
+## Upstream changelog (reference)
+
 # Changelog
 
 ## [v1.6.8][v1.6.8] - 2025-07-10
