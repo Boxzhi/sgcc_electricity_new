@@ -9,6 +9,7 @@ import json
 import random
 from error_watcher import ErrorWatcher
 from sensor_updator import SensorUpdator
+from ha_connection import HAConnectionMonitor, RecoverySignal
 
 from datetime import datetime,timedelta
 from const import *
@@ -77,12 +78,18 @@ def main():
     CACHE_REPUBLISH_INTERVAL = int(os.getenv("CACHE_REPUBLISH_INTERVAL", "60"))
     schedule.every(CACHE_REPUBLISH_INTERVAL).minutes.do(restore_cached_states, updator)
 
-    # 本地恢复与国网采集完全独立；无缓存或 HA 未就绪也不触发登录。
-    restore_cached_states(updator)
-
-    while True:
-        schedule.run_pending()
-        time.sleep(1)
+    # WebSocket monitors HA independently; only the scheduler thread publishes states.
+    signal = RecoverySignal()
+    monitor = HAConnectionMonitor(HASS_URL, os.getenv("HASS_TOKEN"), signal)
+    monitor.start()
+    try:
+        while True:
+            if signal.take():
+                restore_cached_states(updator)
+            schedule.run_pending()
+            time.sleep(1)
+    finally:
+        monitor.stop()
 
 
 def restore_cached_states(updator: SensorUpdator):
