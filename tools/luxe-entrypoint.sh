@@ -2,6 +2,15 @@
 set -eu
 # Docker init forwards signals to the exec'd Python process.
 export DISPLAY=:99
+# /tmp belongs to this single-app container; Docker start retains its files.
+# Never remove the socket of a responding X server.
+if timeout 2 xdpyinfo -display "$DISPLAY" >/dev/null 2>&1; then
+  echo "[Luxe] ERROR: display $DISPLAY already in use" >&2
+  exit 1
+fi
+# The previous container process namespace is gone after Docker stop/kill.
+# Remove only the fixed display artifacts, not the entire X11 directory.
+rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
 echo "[Luxe] Starting Xvfb on $DISPLAY (60 readiness attempts)" >&2
 Xvfb "$DISPLAY" -screen 0 1920x1080x24 -nolisten tcp &
 xpid=$!
