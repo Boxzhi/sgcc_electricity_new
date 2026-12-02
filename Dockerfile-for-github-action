@@ -15,7 +15,7 @@ ENV VERSION=${VERSION} PYTHON_IN_DOCKER=PYTHON_IN_DOCKER LUXE_REQUIRE_MIGRATION=
 WORKDIR /app
 COPY requirements.txt /tmp/requirements.txt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends jq fonts-noto-cjk tzdata xvfb xauth libatomic1 \
+    && apt-get install -y --no-install-recommends jq fonts-noto-cjk tzdata xvfb xauth x11-utils libatomic1 \
     && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
     && echo "$TZ" > /etc/timezone \
     && python -m pip install --no-cache-dir -r /tmp/requirements.txt \
