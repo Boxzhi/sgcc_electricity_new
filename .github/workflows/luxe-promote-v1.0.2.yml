@@ -1,0 +1,47 @@
+name: Promote verified Luxe v1.0.2
+on:
+  push:
+    branches: ['luxe/promote-v1.0.2']
+permissions:
+  contents: read
+  packages: write
+jobs:
+  promote:
+    if: github.repository == 'Boxzhi/sgcc_electricity_new'
+    runs-on: ubuntu-24.04
+    env:
+      IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
+      DIGEST: sha256:6ff8afb4cfc21d34f0b10b32cd8bc812b8539dec924ac54ba39cf93a67b3553a
+      SOURCE: 881ac6a9644a40216b3ebdd706a94628d527ac37
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - name: Verify immutable candidate
+        run: |
+          set -eu
+          docker buildx imagetools inspect "$IMAGE@$DIGEST" --raw > candidate.json
+          docker buildx imagetools inspect "$IMAGE:candidate-$SOURCE" --raw > tagged.json
+          cmp candidate.json tagged.json
+          jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]' candidate.json
+          docker pull --platform linux/amd64 "$IMAGE@$DIGEST"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE@$DIGEST")" = "$SOURCE"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE@$DIGEST")" = v1.0.2
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote without rebuilding or overwriting a different version
+        run: |
+          set -eu
+          if docker buildx imagetools inspect "$IMAGE:v1.0.2" --raw > existing.json 2> inspect.err; then
+            cmp candidate.json existing.json
+          else
+            grep -Ei 'not found|manifest unknown' inspect.err
+            docker buildx imagetools create -t "$IMAGE:v1.0.2" "$IMAGE@$DIGEST"
+          fi
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:v1.0.2" --raw > published.json
+          cmp candidate.json published.json
+          docker pull --platform linux/amd64 "$IMAGE:v1.0.2"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:v1.0.2")" = "$SOURCE"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:v1.0.2")" = v1.0.2
