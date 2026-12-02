@@ -8,7 +8,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .policy import HEARTBEAT, configured_ids, online, unavailable_attributes, needs_invalidation
+from .policy import HEARTBEAT, configured_ids, active_ids, unavailable_attributes, needs_invalidation
 
 DOMAIN = "luxe_sgcc_guard"
 CONFIG_SCHEMA = vol.Schema({
@@ -26,9 +26,8 @@ async def async_setup(hass, config):
 
     @callback
     def enforce(_event=None):
-        if online(hass.states.get(HEARTBEAT), dt_util.utcnow()):
-            return
-        for entity_id in ids:
+        active = active_ids(hass.states.get(HEARTBEAT), dt_util.utcnow(), ids)
+        for entity_id in ids - active:
             state = hass.states.get(entity_id)
             if needs_invalidation(state):
                 # The SGCC entities are REST-created state objects, not

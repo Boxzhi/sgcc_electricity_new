@@ -55,7 +55,7 @@ class EntityLifecycle:
         self.recovery = recovery
         self.interval = interval
         self.session = uuid.uuid4().hex
-        self.sequence = 0
+        self.active = set()
         self.known = set()
         self.online = False
         self.thread = None
@@ -64,21 +64,20 @@ class EntityLifecycle:
         try:
             cache = json.loads(Path(self.updator._get_cache_file()).read_bytes())
             ignored = {s.strip() for s in os.getenv("IGNORE_USER_ID", "").split(",")}
-            self.known.update(managed_ids(cache, ignored))
+            self.active = managed_ids(cache, ignored)
+            self.known.update(self.active)
             return True
         except (OSError, ValueError, TypeError):
             # Retain the previously validated allowlist for shutdown.
             return False
 
     def heartbeat(self, state):
-        self.sequence += 1
         self.updator.send_url(HEARTBEAT, {
             "state": state,
             "attributes": {
                 "friendly_name": "Luxe SGCC Electricity runtime",
                 "session": self.session,
-                "sequence": self.sequence,
-                "managed_entities": sorted(self.known),
+                "managed_entities": sorted(self.active),
             },
         })
 

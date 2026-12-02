@@ -30,7 +30,9 @@ class LifecycleTests(unittest.TestCase):
     def test_heartbeat_recovery_only_on_connection_transition(self):
         before = self.f.cache.read_bytes()
         self.assertTrue(self.life.tick())
+        first = self.f.bodies()[HEARTBEAT]
         self.assertTrue(self.life.tick())
+        self.assertEqual(first, self.f.bodies()[HEARTBEAT])
         self.signal.request.assert_called_once()
         self.assertEqual(self.f.bodies()[HEARTBEAT]["state"], "online")
         self.assertEqual(len(self.life.known), 11)
@@ -118,12 +120,37 @@ class GuardPolicyTests(unittest.TestCase):
     def test_missing_offline_and_expired_heartbeat(self):
         now = datetime.now(timezone.utc)
         def hb(state, age):
-            return SimpleNamespace(state=state,last_updated=now-timedelta(seconds=age))
+            return SimpleNamespace(state=state,last_reported=now-timedelta(seconds=age),
+                                   last_updated=now-timedelta(days=1))
         self.assertFalse(policy.online(None,now))
         self.assertFalse(policy.online(hb("offline",0),now))
         self.assertTrue(policy.online(hb("online",34),now))
         self.assertFalse(policy.online(hb("online",35),now))
         self.assertFalse(policy.online(hb("online",-1),now))
+
+    def test_heartbeat_allowlist_excludes_unmanaged_accounts(self):
+        now = datetime.now(timezone.utc)
+        configured = policy.configured_ids(["5282","3142"])
+        allowed = policy.configured_ids(["5282"])
+        hb = SimpleNamespace(state="online", last_reported=now,
+                             attributes={"managed_entities":list(allowed) + ["sensor.other_5282"]})
+        self.assertEqual(policy.active_ids(hb,now,configured),allowed)
+        hb.attributes = {"managed_entities":"invalid"}
+        self.assertEqual(policy.active_ids(hb,now,configured),set())
+        self.assertEqual(policy.active_ids(None,now,configured),set())
+
+    def test_current_accounts_not_old_allowlist_advertised(self):
+        fixture = test_cache_replay.ReplayTests()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        life = EntityLifecycle(fixture.u,Mock(),threading.Event(),Mock())
+        fixture.write({"11115282":fixture.row,"22223142":fixture.row})
+        self.assertTrue(life.tick())
+        with patch.dict(os.environ,{"IGNORE_USER_ID":"22223142"}):
+            self.assertTrue(life.tick())
+        self.assertEqual(set(fixture.bodies()[HEARTBEAT]["attributes"]["managed_entities"]),
+                         policy.configured_ids(["5282"]))
+        self.assertEqual(life.known,policy.configured_ids(["5282","3142"]))
 
     def test_guard_keeps_metadata_and_removes_numeric_due(self):
         state = SimpleNamespace(state="12",attributes={"amount_due":7,"unit_of_measurement":"CNY","last_reset":"2026-10"})

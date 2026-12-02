@@ -23,10 +23,20 @@ def online(heartbeat, now):
     if heartbeat is None or heartbeat.state != "online":
         return False
     try:
-        age = now - heartbeat.last_updated
+        # HA updates last_reported even when state and attributes are unchanged.
+        age = now - heartbeat.last_reported
         return timedelta(0) <= age < TIMEOUT
     except (TypeError, AttributeError):
         return False
+
+
+def active_ids(heartbeat, now, configured):
+    if not online(heartbeat, now):
+        return set()
+    values = heartbeat.attributes.get("managed_entities")
+    if not isinstance(values, (list, tuple)) or any(not isinstance(v, str) for v in values):
+        return set()
+    return configured.intersection(values)
 
 
 def unavailable_attributes(state):
