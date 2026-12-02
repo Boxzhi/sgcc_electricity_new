@@ -1,5 +1,5 @@
 name: "Luxe SGCC Electricity"
-version: "v1.0.0"
+version: "v1.0.1"
 slug: "luxe_sgcc_electricity"
 description: "国家电网数据采集、SQLite 持久化与 HA 实体快速恢复"
 url: "https://github.com/Boxzhi/sgcc_electricity_new/tree/luxe-release"

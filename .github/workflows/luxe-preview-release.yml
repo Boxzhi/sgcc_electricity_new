@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
-  VERSION: v1.0.0
+  VERSION: v1.0.1
 jobs:
   publish:
     if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe-release'
@@ -41,5 +41,5 @@ jobs:
             test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$VERSION" --jq .object.sha)" = "$GITHUB_SHA"
             test "$(gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" --json isPrerelease --jq .isPrerelease)" = false
           else
-            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Luxe SGCC Electricity $VERSION" --notes-file docs/luxe-stable-release.md
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "Luxe SGCC Electricity $VERSION" --notes-file docs/luxe-v1.0.1-release.md
           fi

@@ -1,7 +1,7 @@
 name: Luxe stable image
 on:
   push:
-    branches: ['luxe/stage11-stable']
+    branches: ['luxe/stage12-lifecycle', 'luxe/promote-v1.0.1']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,10 +10,10 @@ concurrency:
   cancel-in-progress: true
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
-  VERSION: v1.0.0
+  VERSION: v1.0.1
 jobs:
   verify:
-    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/stage11-stable'
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && (github.ref == 'refs/heads/luxe/stage12-lifecycle' || github.ref == 'refs/heads/luxe/promote-v1.0.1')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -26,8 +26,22 @@ jobs:
       - run: python -m pip install requests==2.31.0 websocket-client==1.9.0 websockets==15.0.1 PyYAML==6.0.2
       - run: python -m compileall -q scripts tools tests
       - run: python -m unittest discover -s tests -v
-  build:
+  ha-guard:
     needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: HA Core 2026.11.3 actual state machine and timeout test
+        run: |
+          docker pull ghcr.io/home-assistant/home-assistant:2026.11.3
+          docker run --rm --network none --entrypoint python3 \
+            -v "$PWD:/work:ro" -w /work \
+            ghcr.io/home-assistant/home-assistant:2026.11.3 tests/ha_guard_smoke.py
+  build:
+    needs: [verify, ha-guard]
     permissions:
       contents: read
       packages: write
@@ -77,6 +91,10 @@ jobs:
           docker run --rm --init --network none -e PYTHONPATH=/app \
             -v "$PWD/tests/container_upgrade_smoke.py:/tmp/upgrade_smoke.py:ro" \
             "$img" python /tmp/upgrade_smoke.py
+      - name: Real Docker stop and start (isolated loopback)
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: bash tests/docker_lifecycle_smoke.sh "$IMAGE:sha-$GITHUB_SHA-$ARCH"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -87,7 +105,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: docker push "$IMAGE:sha-$GITHUB_SHA-$ARCH"
   manifest:
-    needs: [verify, build]
+    needs: [verify, ha-guard, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -109,28 +127,28 @@ jobs:
           [[ "$a" =~ ^sha256:[0-9a-f]{64}$ && "$b" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools create -t "$IMAGE:candidate-$GITHUB_SHA" "$IMAGE@$a" "$IMAGE@$b"
           docker buildx imagetools inspect "$IMAGE:candidate-$GITHUB_SHA" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
-      - name: Promote exact tested manifest before store branch update
+      - name: Verify anonymous candidate pull
+        run: |
+          set -eu
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:candidate-$GITHUB_SHA" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          docker pull --platform linux/amd64 "$IMAGE:candidate-$GITHUB_SHA"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$GITHUB_SHA"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$VERSION"
+          echo "Candidate verified. Version tag and store branch require separate promotion." >> "$GITHUB_STEP_SUMMARY"
+      - uses: docker/login-action@v3
+        if: github.ref == 'refs/heads/luxe/promote-v1.0.1'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Promote immutable version tag after review
+        if: github.ref == 'refs/heads/luxe/promote-v1.0.1'
         run: |
           set -eu
           candidate="$IMAGE:candidate-$GITHUB_SHA"
           version="$IMAGE:$VERSION"
           docker buildx imagetools inspect "$candidate" --raw > candidate.json
-          docker logout ghcr.io
-          docker buildx imagetools inspect "$candidate" --raw > public.json
-          cmp candidate.json public.json
-          docker pull --platform linux/amd64 "$candidate"
-          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$candidate")" = "$GITHUB_SHA"
-          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$candidate")" = "$VERSION"
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Publish immutable version tag
-        run: |
-          set -eu
-          candidate="$IMAGE:candidate-$GITHUB_SHA"
-          version="$IMAGE:$VERSION"
           if docker buildx imagetools inspect "$version" --raw > existing.json 2>/dev/null; then
             cmp candidate.json existing.json
           else
@@ -139,4 +157,3 @@ jobs:
           docker logout ghcr.io
           docker buildx imagetools inspect "$version" --raw > published.json
           cmp candidate.json published.json
-          echo "Version image is public and matches the tested candidate. Store branch may now advance." >> "$GITHUB_STEP_SUMMARY"

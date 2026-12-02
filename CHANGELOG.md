@@ -1,5 +1,13 @@
 # Luxe SGCC Electricity
 
+## v1.0.1
+
+- Bind existing SGCC REST states to application lifecycle: stop marks existing managed states unavailable, start restores from the unchanged local cache.
+- Optional HA Core companion guard enforces missing/offline/expired heartbeat independently, including abrupt termination. Required for crash/network-failure coverage.
+- Stable heartbeat attributes; HA last_reported is used for timeout. No extra SGCC login or SQLite writes for lifecycle operations.
+- Same options, private cache, migration marker, database and entity IDs as v1.0.0.
+- Candidate must pass actual HA Core guard and native Docker stop/start tests before promotion. Actual HA OS deployment still requires acceptance.
+
 ## v1.0.0
 
 - Stable packaging of the verified preview.1 runtime; collection, recovery, cache and database code are unchanged.
