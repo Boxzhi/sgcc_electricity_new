@@ -1,7 +1,7 @@
 name: Luxe stable image
 on:
   push:
-    branches: ['luxe/stage12-lifecycle', 'luxe/promote-v1.0.1']
+    branches: ['luxe/fix-v1.0.2']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,10 +10,10 @@ concurrency:
   cancel-in-progress: true
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
-  VERSION: v1.0.1
+  VERSION: v1.0.2
 jobs:
   verify:
-    if: github.repository == 'Boxzhi/sgcc_electricity_new' && (github.ref == 'refs/heads/luxe/stage12-lifecycle' || github.ref == 'refs/heads/luxe/promote-v1.0.1')
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/fix-v1.0.2'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -79,6 +79,7 @@ jobs:
           img="$IMAGE:sha-$GITHUB_SHA-$ARCH"
           test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$img")" = "$VERSION"
           test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.arch" }}' "$img")" = "$ARCH"
+          docker run --rm --init --network none "$img" sh -c 'xdpyinfo -display "$DISPLAY" >/dev/null && echo Xvfb-ready'
           docker run --rm --init --network none "$img" python -c 'import main, migration_gate, websocket, sqlite3, playwright; print("imports OK")'
           docker run --rm --init --network none "$img" python -c 'from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); page=b.new_page(); page.set_content("<title>offline smoke</title>"); assert page.title()=="offline smoke"; b.close(); p.stop(); print("Chromium OK")'
           set +e
@@ -136,24 +137,3 @@ jobs:
           test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$GITHUB_SHA"
           test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$VERSION"
           echo "Candidate verified. Version tag and store branch require separate promotion." >> "$GITHUB_STEP_SUMMARY"
-      - uses: docker/login-action@v3
-        if: github.ref == 'refs/heads/luxe/promote-v1.0.1'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Promote immutable version tag after review
-        if: github.ref == 'refs/heads/luxe/promote-v1.0.1'
-        run: |
-          set -eu
-          candidate="$IMAGE:candidate-$GITHUB_SHA"
-          version="$IMAGE:$VERSION"
-          docker buildx imagetools inspect "$candidate" --raw > candidate.json
-          if docker buildx imagetools inspect "$version" --raw > existing.json 2>/dev/null; then
-            cmp candidate.json existing.json
-          else
-            docker buildx imagetools create -t "$version" "$candidate"
-          fi
-          docker logout ghcr.io
-          docker buildx imagetools inspect "$version" --raw > published.json
-          cmp candidate.json published.json
