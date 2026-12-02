@@ -1,5 +1,13 @@
 # Luxe SGCC Electricity
 
+## v1.0.0
+
+- Stable packaging of the verified preview.1 runtime; collection, recovery, cache and database code are unchanged.
+- Same add-on slug, image repository, options schema, SQLite path and verification marker format. Existing active installations do not require the original migration bundle to start.
+- Added preview-to-stable upgrade regression and native container smoke test. Version manifest is made publicly available before the store branch is advanced.
+- Preview production acceptance on one HA OS amd64 deployment (2026-12-01/02): all 17 legacy options migrated, two accounts and 12 core states consistent, 116 original record keys preserved and 2 new daily rows, no original keys lost. Core restart check observed all entities present 0.32 s after RUNNING was first detected; REST replay had already completed before readiness.
+- Scope remains migration from an existing compatible SQLite installation; no fresh-install or MySQL support claimed. Stable in-place upgrade on the actual deployment remains to be checked after release.
+
 ## v1.0.0-preview.1 (candidate)
 
 - Independent HA reconnect monitor, entity recovery worker and bounded retry.

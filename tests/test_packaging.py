@@ -13,12 +13,12 @@ ROOT=Path(__file__).resolve().parents[1]
 class PackagingTests(unittest.TestCase):
     def test_descriptor_and_legacy_schema(self):
         cfg=yaml.safe_load((ROOT/"config.yaml").read_text())
-        self.assertEqual(cfg["version"],"v1.0.0-preview.1")
+        self.assertEqual(cfg["version"],"v1.0.0")
         self.assertEqual(cfg["slug"],"luxe_sgcc_electricity")
         self.assertEqual(cfg["image"],"ghcr.io/boxzhi/luxe-sgcc-electricity")
         self.assertEqual(set(cfg["arch"]),{"amd64","aarch64"})
         self.assertEqual(cfg["boot"],"manual")
-        self.assertEqual(cfg["stage"],"experimental")
+        self.assertEqual(cfg["stage"],"stable")
         self.assertEqual(cfg["options"]["MIGRATION_MODE"],"verify")
         self.assertEqual(cfg["options"]["DB_NAME"],"../config/sgcc/sgcc_usage.db")
         self.assertEqual(cfg["environment"]["LUXE_REQUIRE_MIGRATION"],"1")

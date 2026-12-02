@@ -46,6 +46,25 @@ class GateTests(unittest.TestCase):
         self.f.conn.commit()
         self.assertTrue(check_startup(self.private, self.f.db))
 
+    def test_preview_active_upgrade_without_migration_bundle(self):
+        self.bundle()
+        check_startup(self.private, self.f.db)
+        self.mode("active")
+        self.f.conn.execute("INSERT INTO daily11115282 VALUES ('2026-12-01', 2.5)")
+        self.f.conn.commit()
+        current = self.private / "sgcc_cache.json"
+        cache = json.loads(current.read_text())
+        cache["11115282"]["last_daily_date"] = "2026-12-01"
+        cache["11115282"]["last_daily_usage"] = 2.5
+        cache["11115282"]["timestamp"] = "2026-12-02T07:15:53"
+        current.write_text(json.dumps(cache))
+        shutil.rmtree(self.f.out)
+        snapshot = {p.name: p.read_bytes() for p in self.private.iterdir()}
+        before = inspect_db(self.f.db, set(self.f.entries), fingerprint=True)
+        self.assertTrue(check_startup(self.private, self.f.db))
+        self.assertEqual(snapshot, {p.name: p.read_bytes() for p in self.private.iterdir()})
+        self.assertEqual(before, inspect_db(self.f.db, set(self.f.entries), fingerprint=True))
+
     def test_active_without_marker_fails(self):
         self.mode("active")
         with self.assertRaises(MigrationError):

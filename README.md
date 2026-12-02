@@ -1,15 +1,15 @@
 # Luxe SGCC Electricity
 
-> **Migration preview — v1.0.0-preview.1.** This fork focuses on SQLite persistence, cache-only HA recovery and safe migration from the existing SQLite repair installation. New installations and MySQL are not supported by this preview add-on.
+> **v1.0.0 — stable release for existing SQLite deployments.** Optimizes local HA entity recovery while retaining the original SGCC collection and SQLite storage. New installations without an existing compatible migration bundle and MySQL are outside the current supported scope.
 
 - Source: [ARC-MX/sgcc_electricity_new](https://github.com/ARC-MX/sgcc_electricity_new); original project renhai-lab. Apache-2.0 license and upstream attribution retained.
-- Add-on repository (only after the prerelease is actually published and image pull verified): `https://github.com/Boxzhi/sgcc_electricity_new#luxe-release`.
-- Migration and rollback: [DOCS.md](DOCS.md).
-- Candidate changes: [CHANGELOG.md](CHANGELOG.md).
-- Do not install a development branch. Keep the old add-on stopped during candidate operation; no simultaneous production writers. No production credentials or migration bundles belong in GitHub.
-- HA restart recovery latency and actual scheduled collection remain deployment acceptance gates.
+- Add-on repository: `https://github.com/Boxzhi/sgcc_electricity_new#luxe-release`. Use the published release branch, not development branches.
+- Already on preview.1 in active mode? Upgrade in place via the HA app store after backing up. Keep the existing options, private cache, verification marker, and SQLite database. No re-migration.
+- Migration, upgrade and rollback: [DOCS.md](DOCS.md).
+- Release changes: [CHANGELOG.md](CHANGELOG.md).
+- Do not run two production writers against the same database or entity IDs. Never upload production credentials or migration bundles.
 
-The original upstream README is retained below for attribution and reference; its Docker commands, configuration defaults and registry links refer to upstream, not this candidate.
+The original upstream README is retained below for attribution and reference; its Docker commands, configuration defaults and registry links refer to upstream, not this release.
 
 ---
 

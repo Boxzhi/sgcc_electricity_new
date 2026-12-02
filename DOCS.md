@@ -1,16 +1,26 @@
-# Luxe SGCC Electricity — 迁移预览版
+# Luxe SGCC Electricity — v1.0.0
 
-本版本只用于现有 SGCC SQLite 修复版的迁移验收。安装前确认 GitHub prerelease 已发布、GHCR 镜像可匿名拉取；不要使用开发分支。旧版须保持安装状态，切换期间不能同时运行两个生产写入者。
+## 已使用 preview.1 的用户：原地升级
 
-1. 在 HA 中安装新版但保持停止，关闭开机自启。不要卸载旧版。
-2. 停止旧版后，在本地制作含旧版私有数据的 Supervisor 备份。通过受支持的本地访问方式取得旧版 options.json、sgcc_cache.json。切勿将文件上传 GitHub 或聊天。
-3. 使用 Python 3.11+ 的 tools/luxe_migration.py prepare 制作私密迁移包（配置、缓存、SQLite 一致性备份、manifest），保留原始数据库 /config/sgcc/sgcc_usage.db。工具命令详见 docs/luxe-migration-helper.md。迁移包权限为 0700/0600。
-4. 将迁移包放入新版 app_config 目录中的 migration 子目录（容器内只读 /migration_input/migration）。HA OS 的实际路径以 Supervisor 返回的新版完整 ID 为准，不能猜测。通过 Supervisor 正式配置接口导入旧 options，新增 MIGRATION_MODE=verify；不要直接覆盖 Supervisor 管理的 options.json。
-5. 确认旧版停止后，启动新版。它比较备份和现有数据库逻辑内容，检查选项及校验和，导入缓存至私有 /data，随后仅恢复 HA 实体，不构造采集器。失败则退出，不访问国网。
-6. 验收双账户、原实体 ID、历史数据库和 HA 重启恢复时间。验证通过后停止新版，将 MIGRATION_MODE 改为 active，再启动。观察首次正常计划采集、历史记录、缓存及日志；正式通过后开启自启。
-7. 迁移包包含敏感配置，严禁放在 /config/www 或其他公开目录。完成验证并切换 active 后，将迁移包移至安全离线备份位置；不要删除原始备份。实际 HA OS 目录访问、备份提取及 options 导入仍需部署阶段验证，当前不要照本说明直接切换。
+1. 保持同一应用仓库和 Slug；不要卸载预览版或旧版。
+2. 在升级前进行本地加密备份，包含当前应用私有数据（options.json、sgcc_cache.json、luxe_migration_verified.json）及当前 SQLite 数据库。备份 SQLite 时使用一致性备份方式；不要使用早期迁移备份覆盖已更新的生产数据库。
+3. 确认旧 SGCC 应用已停止且关闭自启。通过 HA 应用商店升级至 v1.0.0，保留 MIGRATION_MODE=active、原配置、缓存、迁移标记、数据库以及现有启动策略。
+4. 核实新版启动日志、双账户实体、数据库完整性和下一次正常计划采集。不要额外触发国网登录。升级后不需要重新迁移，也不应切回 verify；原迁移快照与当前数据库已不同。
+5. 如升级失败，先停止新版，保留现场与当前数据库，使用升级前备份及对应 preview.1 镜像进行回滚。未经核实不要恢复旧数据库或启动旧版 SGCC 采集器。
 
-回滚：先停止新版并保留日志及当前 DB，再启动未卸载的旧版。不要未经核实覆盖生产 SQLite 数据库或删除新采集的历史记录。
+## 其他现有 SQLite 安装：初次迁移
+
+此版本只支持现有兼容 SQLite 安装的迁移，不支持无迁移包的新安装或 MySQL。默认 verify、手动启动、Watchdog 关闭；通过实际验收后再启用 active 和自启。
+
+1. 安装新版但保持停止，保留旧应用；停止旧版并关闭自启后，创建包含其私有数据的 Supervisor 本地备份。
+2. 在本地读取旧 options.json、sgcc_cache.json，通过 tools/luxe_migration.py prepare 生成私密迁移包，使用 SQLite backup API 备份 /config/sgcc/sgcc_usage.db。保留原始数据库。详见 docs/luxe-migration-helper.md。
+3. 通过 Supervisor 配置接口导入旧 options，新增 MIGRATION_MODE=verify，保留原值；不要直接覆盖 Supervisor 管理的 options.json。
+4. 将迁移包放入新版 app_config 的 migration 子目录（容器内 /migration_input/migration），或经宿主机确认后的新版私有 /data/migration。实际路径以 Supervisor 和 Docker 挂载信息为准，不要猜测。保持 0700/0600 权限。
+5. 启动 verify 模式，通过数据库逻辑内容、配置及缓存校验后，只恢复本地实体，禁止采集。验收实体与历史数据及 HA 重启恢复。
+6. 停止新版，切换 active 后启动；验收下一次计划采集、缓存、SQLite 与 HA 实体一致性。通过后开启自启。
+7. 完成验收后可将迁移包移到安全离线备份位置。保留迁移标记、当前缓存、配置和数据库；不要删除唯一备份。迁移包含敏感配置，不得放入 /config/www 或上传 GitHub。
+
+回滚：先停止新版，确认不会有两个生产写入者；保留当前 DB，不要未经诊断恢复旧快照。
 
 ---
 
