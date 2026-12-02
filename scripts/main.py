@@ -10,6 +10,7 @@ import random
 import signal as os_signal
 import threading
 from runtime_support import RecoveryWorker, RedactingFormatter
+from entity_lifecycle import EntityLifecycle
 from error_watcher import ErrorWatcher
 from sensor_updator import SensorUpdator
 from ha_connection import HAConnectionMonitor, RecoverySignal
@@ -111,6 +112,7 @@ def main():
     # Only the recovery worker publishes HA states in the production runtime.
     monitor = HAConnectionMonitor(HASS_URL, os.getenv("HASS_TOKEN"), recovery_signal)
     worker = RecoveryWorker(recovery, recovery_signal, shutdown=shutdown)
+    lifecycle = EntityLifecycle(updator, recovery_signal, shutdown, worker)
 
     def request_shutdown(signum, frame):
         shutdown.set()
@@ -119,6 +121,7 @@ def main():
                 for sig in (os_signal.SIGTERM, os_signal.SIGINT)}
     try:
         worker.start()
+        lifecycle.start()
         monitor.start()
         while not shutdown.is_set():
             schedule.run_pending()
@@ -126,7 +129,11 @@ def main():
     finally:
         shutdown.set()
         monitor.stop()
-        if not worker.stop():
+        # The independent lifecycle thread stops advertising availability and
+        # waits for the recovery publisher to finish before invalidating states.
+        if not lifecycle.stop():
+            logging.warning("国网实体停止清理未完成；由 HA 侧超时守护兜底")
+        if not worker.stop(timeout=0):
             logging.warning("国网恢复线程尚未退出；进程退出时结束")
         for sig, handler in previous.items():
             os_signal.signal(sig, handler)

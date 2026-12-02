@@ -1,0 +1,12 @@
+{
+  "domain": "luxe_sgcc_guard",
+  "name": "Luxe SGCC Guard",
+  "version": "1.0.1",
+  "documentation": "https://github.com/Boxzhi/sgcc_electricity_new",
+  "codeowners": [
+    "@Boxzhi"
+  ],
+  "dependencies": [],
+  "requirements": [],
+  "iot_class": "local_push"
+}

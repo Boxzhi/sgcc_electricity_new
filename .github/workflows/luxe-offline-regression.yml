@@ -10,6 +10,7 @@ on:
       - 'luxe/stage8-release-audit'
       - 'luxe/stage9-image-build'
       - 'luxe/stage11-stable'
+      - 'luxe/stage12-lifecycle'
       - 'luxe-release'
       - 'luxe/1.0.0-preview.1'
   workflow_dispatch:
@@ -29,5 +30,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install requests==2.31.0 websocket-client==1.9.0 websockets==15.0.1 PyYAML==6.0.2
-      - run: python -m compileall -q scripts tools tests
+      - run: python -m compileall -q scripts tools tests custom_components
       - run: python -m unittest discover -s tests -v
