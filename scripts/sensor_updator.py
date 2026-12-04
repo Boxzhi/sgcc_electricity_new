@@ -83,12 +83,12 @@ class SensorUpdator:
             self.balance_notify = None
 
 
-    def update_one_userid(self, user_id: str, balance: float, last_daily_date: str, last_daily_usage: float, yearly_charge: float, yearly_usage: float, month_charge: float, month_usage: float, tou_data: dict = None, enhanced_balance: dict = None, bill_tou_data: dict = None, notify=True, *, replay=False, reference_time=None, generation=None):
+    def update_one_userid(self, user_id: str, balance: float, last_daily_date: str, last_daily_usage: float, yearly_charge: float, yearly_usage: float, month_charge: float, month_usage: float, tou_data: dict = None, enhanced_balance: dict = None, bill_tou_data: dict = None, notify=True, *, replay=False, reference_time=None, generation=None, last_fetched_at=None):
         if not replay:
             logging.info("开始更新 Home Assistant 国网传感器数据")
         reference_time = reference_time or datetime.now()
         if not replay:
-            generation = self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time)
+            generation = self._save_to_cache(user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, reference_time=reference_time, last_fetched_at=last_fetched_at)
             if self._on_cached is not None:
                 self._on_cached()
             if notify and balance is not None:
@@ -116,7 +116,7 @@ class SensorUpdator:
                 logging.warning("HA 拒绝单个国网实体 %s；继续检查其余实体", name)
 
         if balance is not None:
-            self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time, publish=publish)
+            self.update_balance(postfix, balance, enhanced_balance, reference_time=reference_time, publish=publish, last_fetched_at=last_fetched_at)
         if last_daily_usage is not None:
             self.update_last_daily_usage(postfix, last_daily_date, last_daily_usage, publish=publish)
         if yearly_usage is not None:
@@ -151,7 +151,7 @@ class SensorUpdator:
         # Caller holds _CACHE_LOCK.
         return _CACHE_GENERATIONS.get(self._cache_key(), 0)
 
-    def _save_to_cache(self, user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data=None, enhanced_balance=None, bill_tou_data=None, *, reference_time=None):
+    def _save_to_cache(self, user_id, balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data=None, enhanced_balance=None, bill_tou_data=None, *, reference_time=None, last_fetched_at=None):
         cache_file = self._cache_key()
         entry = {
             "balance": balance, "last_daily_date": last_daily_date,
@@ -173,6 +173,12 @@ class SensorUpdator:
                     data = {}
                 if not isinstance(data, dict):
                     raise ValueError("invalid cache shape")
+                previous = data.get(user_id, {})
+                if balance is None and isinstance(previous, dict):
+                    entry['balance'] = previous.get('balance')
+                    last_fetched_at = previous.get('last_fetched_at')
+                if last_fetched_at is not None and entry['balance'] is not None:
+                    entry['last_fetched_at'] = last_fetched_at
                 data[user_id] = entry
                 fd, temporary = tempfile.mkstemp(prefix=".sgcc-cache-", dir=os.path.dirname(cache_file))
                 try:
@@ -224,7 +230,7 @@ class SensorUpdator:
         metrics = ("balance", "last_daily_usage", "yearly_charge", "yearly_usage",
                    "month_charge", "month_usage")
         required = set(metrics) | {"last_daily_date", "timestamp"}
-        allowed = required | {"tou_data", "enhanced_balance", "bill_tou_data"}
+        allowed = required | {"tou_data", "enhanced_balance", "bill_tou_data", "last_fetched_at"}
         for account, row in active:
             try:
                 if not isinstance(row, dict) or not required <= row.keys() or row.keys() - allowed:
@@ -235,6 +241,14 @@ class SensorUpdator:
                 if reference > datetime.now() + timedelta(minutes=5):
                     raise ValueError("cache time in future")
                 values = {k: v for k, v in row.items() if k != "timestamp"}
+                fetched = values.get("last_fetched_at")
+                if fetched is not None:
+                    try:
+                        parsed = datetime.fromisoformat(fetched)
+                        if parsed.tzinfo is None or parsed > datetime.now().astimezone() + timedelta(minutes=5):
+                            raise ValueError("invalid fetch time")
+                    except (TypeError, ValueError, OverflowError):
+                        values.pop("last_fetched_at", None)
                 for k in metrics:
                     if values[k] is not None:
                         values[k] = cache_number(values[k])
@@ -335,7 +349,7 @@ class SensorUpdator:
 
         (publish or self._publish_state)(sensorName, request_body)
 
-    def update_balance(self, postfix: str, sensorState: float, enhanced_balance: dict = None, *, reference_time=None, publish=None):
+    def update_balance(self, postfix: str, sensorState: float, enhanced_balance: dict = None, *, reference_time=None, publish=None, last_fetched_at=None):
         sensorName = BALANCE_SENSOR_NAME + postfix
 
         last_reset = (reference_time or datetime.now()).strftime("%Y-%m-%d, %H:%M:%S")
@@ -346,6 +360,8 @@ class SensorUpdator:
             "device_class": "monetary",
             "state_class": "total",
         }
+        if last_fetched_at is not None:
+            attributes['last_fetched_at'] = last_fetched_at
         if enhanced_balance:
             if enhanced_balance.get("amount_due") is not None:
                 attributes["amount_due"] = enhanced_balance["amount_due"]

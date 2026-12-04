@@ -51,6 +51,22 @@ class ReplayTests(unittest.TestCase):
         self.assertEqual(b["sensor.electricity_charge_balance_5282"]["attributes"]["last_reset"], "2024-12-30, 07:00:00")
         self.assertEqual(b["sensor.last_electricity_usage_5282"]["state"], 0)
 
+    def test_balance_fetch_time_persisted_and_replayed(self):
+        values = {k: v for k, v in self.row.items() if k != "timestamp"}
+        first = "2024-12-30T07:00:00+08:00"
+        second = "2024-12-30T19:00:00+08:00"
+        self.u.update_one_userid("11115282", **values, last_fetched_at=first)
+        self.u.update_one_userid("11115282", **values, last_fetched_at=second)
+        self.u.update_one_userid("22223142", **values, last_fetched_at=first)
+        self.u.update_one_userid("11115282", **{**values, "balance": None})
+        rows = json.loads(self.cache.read_text())
+        self.assertEqual(rows["11115282"]["last_fetched_at"], second)
+        self.assertEqual(rows["22223142"]["last_fetched_at"], first)
+        self.assertEqual(rows["11115282"]["balance"], 0)
+        self.post.reset_mock()
+        self.assertTrue(self.u.republish())
+        self.assertEqual(self.bodies()["sensor.electricity_charge_balance_5282"]["attributes"]["last_fetched_at"], second)
+
     def test_explicit_source_periods(self):
         self.row["tou_data"] = {"year": 2023, "months": [{"month": "2023-12"}]}
         self.row["bill_tou_data"] = {"month": "2023-12", "peak_usage": 4}

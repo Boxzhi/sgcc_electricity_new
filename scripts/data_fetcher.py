@@ -1,4 +1,5 @@
 import logging
+import math
 import os
 import re
 import time
@@ -1003,11 +1004,11 @@ class DataFetcher:
                 time.sleep(self.RETRY_WAIT_TIME_OFFSET_UNIT)
                 if self._get_current_userid() in self.IGNORE_USER_ID:
                     continue
-                balance, ldd, ldu, yc, yu, mc, mu, td, eb, bt = self._get_all_data(
+                balance, ldd, ldu, yc, yu, mc, mu, td, eb, bt, fetched_at = self._get_all_data(
                     user_id, userid_index)
                 updator.update_one_userid(
                     user_id, balance, ldd, ldu, yc, yu, mc, mu,
-                    tou_data=td, enhanced_balance=eb, bill_tou_data=bt)
+                    tou_data=td, enhanced_balance=eb, bill_tou_data=bt, last_fetched_at=fetched_at)
                 time.sleep(self.RETRY_WAIT_TIME_OFFSET_UNIT)
             except Exception as e:
                 logging.warning("单个国网账户采集或缓存提交失败（%s）", type(e).__name__)
@@ -1115,6 +1116,9 @@ class DataFetcher:
     def _get_all_data(self, user_id, userid_index):
         logging.info(f"[{user_id}] 正在获取电费余额...")
         balance = self._get_electric_balance()
+        if balance is not None and not math.isfinite(balance):
+            balance = None
+        fetched_at = datetime.now().astimezone().isoformat() if balance is not None else None
         if balance is None:
             logging.error(f"[{user_id}] 获取电费余额失败")
         else:
@@ -1235,7 +1239,7 @@ class DataFetcher:
             month_usage = month[-1] if month else None
             month_charge = month[-1] if month else None
 
-        return balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data
+        return balance, last_daily_date, last_daily_usage, yearly_charge, yearly_usage, month_charge, month_usage, tou_data, enhanced_balance, bill_tou_data, fetched_at
 
     def _get_user_ids(self):
         """获取用户 ID 列表。优先从 el-dropdown 获取（余额页面），
