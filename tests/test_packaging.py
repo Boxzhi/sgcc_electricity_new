@@ -13,7 +13,7 @@ ROOT=Path(__file__).resolve().parents[1]
 class PackagingTests(unittest.TestCase):
     def test_descriptor_and_legacy_schema(self):
         cfg=yaml.safe_load((ROOT/"config.yaml").read_text())
-        self.assertEqual(cfg["version"],"v1.0.2")
+        self.assertEqual(cfg["version"],"v1.0.3")
         workflow=yaml.safe_load((ROOT/".github/workflows/luxe-candidate-image.yml").read_text())
         self.assertEqual(cfg["version"],workflow["env"]["VERSION"])
         self.assertEqual(cfg["slug"],"luxe_sgcc_electricity")

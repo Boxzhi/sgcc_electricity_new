@@ -1,7 +1,7 @@
 name: Luxe stable image
 on:
   push:
-    branches: ['luxe/fix-v1.0.2']
+    branches: ['luxe/v1.0.3']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,10 +10,10 @@ concurrency:
   cancel-in-progress: true
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
-  VERSION: v1.0.2
+  VERSION: v1.0.3
 jobs:
   verify:
-    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/fix-v1.0.2'
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/v1.0.3'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
