@@ -1,0 +1,52 @@
+name: Promote verified v1.0.3
+on:
+  push:
+    branches: ['luxe/promote-v1.0.3']
+permissions:
+  contents: write
+  packages: write
+  actions: read
+jobs:
+  promote:
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
+      SOURCE: 60d51c79bf1139646f6de385b627e7805af53b49
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Verify exact tested source
+        run: |
+          set -eu
+          for run in 47250951819 47250951839; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$SOURCE" '.head_sha == $sha and .conclusion == "success"'
+          done
+          docker buildx imagetools inspect "$IMAGE:candidate-$SOURCE" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          docker pull --platform linux/amd64 "$IMAGE:candidate-$SOURCE"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:candidate-$SOURCE")" = "$SOURCE"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:candidate-$SOURCE")" = v1.0.3
+      - name: Promote exact manifest
+        run: |
+          set -eu
+          digest=$(docker buildx imagetools inspect "$IMAGE:candidate-$SOURCE" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if docker buildx imagetools inspect "$IMAGE:v1.0.3" >/dev/null 2>&1; then
+            test "$(docker buildx imagetools inspect "$IMAGE:v1.0.3" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest"
+          else
+            docker buildx imagetools create -t "$IMAGE:v1.0.3" "$IMAGE@$digest"
+          fi
+          test "$(docker buildx imagetools inspect "$IMAGE:v1.0.3" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest"
+          docker logout ghcr.io
+          docker pull --platform linux/amd64 "$IMAGE:v1.0.3"
+      - name: Publish store branch and release
+        run: |
+          set -eu
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/luxe-release" --jq .object.sha)
+          test "$current" = 881ac6a9644a40216b3ebdd706a94628d527ac37
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/luxe-release" -f sha="$SOURCE" -F force=false
+          gh release create v1.0.3 --repo "$GITHUB_REPOSITORY" --target "$SOURCE" --title "Luxe SGCC Electricity v1.0.3" --notes "新增账户级 last_fetched_at，余额不变时仍更新成功采集时间；失败及缓存恢复保留真实时间。无需重新迁移 SQLite。"
