@@ -65,6 +65,29 @@ class GateTests(unittest.TestCase):
         self.assertEqual(snapshot, {p.name: p.read_bytes() for p in self.private.iterdir()})
         self.assertEqual(before, inspect_db(self.f.db, set(self.f.entries), fingerprint=True))
 
+    def test_live_cache_write_survives_active_restart(self):
+        from sensor_updator import SensorUpdator
+        from datetime import datetime, timezone
+        self.bundle()
+        check_startup(self.private, self.f.db)
+        self.mode("active")
+        shutil.rmtree(self.f.out)
+        before = inspect_db(self.f.db, set(self.f.entries), fingerprint=True)
+        fetched = datetime.now(timezone.utc).isoformat()
+        with patch.dict("os.environ", {"HASS_URL": "http://ha.invalid:8123/", "HASS_TOKEN": "fake", "PUSH_TYPE": "none"}):
+            updator = SensorUpdator(on_cached=lambda: None)
+            cache_path = self.private / "sgcc_cache.json"
+            updator._get_cache_file = lambda: str(cache_path)
+            for account, row in self.f.entries.items():
+                values = {k: v for k, v in row.items() if k != "timestamp"}
+                updator.update_one_userid(account, **values, last_fetched_at=fetched, notify=False)
+            cache = json.loads(cache_path.read_text())
+            self.assertTrue(all(row["last_fetched_at"] == fetched for row in cache.values()))
+            snapshot = {p.name: p.read_bytes() for p in self.private.iterdir()}
+            self.assertTrue(check_startup(self.private, self.f.db))
+            self.assertEqual(snapshot, {p.name: p.read_bytes() for p in self.private.iterdir()})
+            self.assertEqual(before, inspect_db(self.f.db, set(self.f.entries), fingerprint=True))
+
     def test_active_without_marker_fails(self):
         self.mode("active")
         with self.assertRaises(MigrationError):

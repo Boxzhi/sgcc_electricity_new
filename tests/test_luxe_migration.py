@@ -87,6 +87,18 @@ class MigrationTests(unittest.TestCase):
         self.assertEqual(self.run_prepare()['active_accounts'], 2)
         self.assertEqual((self.out / 'sgcc_cache.json').read_bytes(), self.cache.read_bytes())
 
+    def test_optional_fetch_time_compatible_with_old_and_new_cache(self):
+        self.entries["11115282"]["last_fetched_at"] = "2026-11-30T07:00:00+08:00"
+        self.write_inputs()
+        self.assertEqual(self.run_prepare()["active_accounts"], 2)
+        self.assertEqual((self.out / "sgcc_cache.json").read_bytes(), self.cache.read_bytes())
+
+    def test_unknown_cache_field_still_blocks(self):
+        self.entries["11115282"]["unknown_field"] = "bad"
+        self.write_inputs()
+        with self.assertRaisesRegex(MigrationError, "Unsupported cache entry shape"):
+            self.run_prepare()
+
     def test_invalid_cache(self):
         self.entries['11115282']['balance'] = 'invalid'; self.write_inputs()
         with self.assertRaises(MigrationError): self.run_prepare()

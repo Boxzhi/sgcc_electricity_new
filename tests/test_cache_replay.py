@@ -67,6 +67,17 @@ class ReplayTests(unittest.TestCase):
         self.assertTrue(self.u.republish())
         self.assertEqual(self.bodies()["sensor.electricity_charge_balance_5282"]["attributes"]["last_fetched_at"], second)
 
+    def test_malformed_optional_fetch_time_does_not_block_replay(self):
+        for value in ("bad", "2024-12-30T07:00:00", "9999-01-01T00:00:00+00:00", {"bad": True}):
+            with self.subTest(value=value):
+                self.row["last_fetched_at"] = value
+                self.write()
+                before = self.cache.read_bytes()
+                self.post.reset_mock()
+                self.assertTrue(self.u.republish())
+                self.assertNotIn("last_fetched_at", self.bodies()["sensor.electricity_charge_balance_5282"]["attributes"])
+                self.assertEqual(self.cache.read_bytes(), before)
+
     def test_explicit_source_periods(self):
         self.row["tou_data"] = {"year": 2023, "months": [{"month": "2023-12"}]}
         self.row["bill_tou_data"] = {"month": "2023-12", "peak_usage": 4}

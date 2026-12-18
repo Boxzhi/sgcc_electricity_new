@@ -27,6 +27,10 @@ METRICS = ('balance', 'last_daily_usage', 'yearly_charge', 'yearly_usage',
            'month_charge', 'month_usage')
 CACHE_FIELDS = set(METRICS) | {'last_daily_date', 'timestamp'}
 EXTRA_FIELDS = {'tou_data', 'enhanced_balance', 'bill_tou_data'}
+# Optional scalar metadata is intentionally not a required metric or object.
+# Invalid fetch timestamps are omitted by runtime replay, not allowed to block startup.
+OPTIONAL_METADATA_FIELDS = {'last_fetched_at'}
+CACHE_ALLOWED_FIELDS = CACHE_FIELDS | EXTRA_FIELDS | OPTIONAL_METADATA_FIELDS
 
 
 def unique_object(pairs):
@@ -101,7 +105,7 @@ def validate_cache(cache, options):
     for account, row in cache.items():
         if not re.fullmatch(r'[0-9]{4,32}', account) or not isinstance(row, dict):
             raise MigrationError('Invalid cache account')
-        if not CACHE_FIELDS <= row.keys() or row.keys() - CACHE_FIELDS - EXTRA_FIELDS:
+        if not CACHE_FIELDS <= row.keys() or row.keys() - CACHE_ALLOWED_FIELDS:
             raise MigrationError('Unsupported cache entry shape')
         try:
             datetime.fromisoformat(row['timestamp'])

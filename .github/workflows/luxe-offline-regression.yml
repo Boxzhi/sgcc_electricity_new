@@ -13,6 +13,7 @@ on:
       - 'luxe/stage12-lifecycle'
       - 'luxe-release'
       - 'luxe/v1.0.3'
+      - 'luxe/v1.0.4'
       - 'luxe/1.0.0-preview.1'
   workflow_dispatch:
 

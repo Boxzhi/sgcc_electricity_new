@@ -1,7 +1,7 @@
 name: Luxe stable image
 on:
   push:
-    branches: ['luxe/v1.0.3']
+    branches: ['luxe/v1.0.4']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,10 +10,10 @@ concurrency:
   cancel-in-progress: true
 env:
   IMAGE: ghcr.io/boxzhi/luxe-sgcc-electricity
-  VERSION: v1.0.3
+  VERSION: v1.0.4
 jobs:
   verify:
-    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/v1.0.3'
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/v1.0.4'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -24,7 +24,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install requests==2.31.0 websocket-client==1.9.0 websockets==15.0.1 PyYAML==6.0.2
-      - run: python -m compileall -q scripts tools tests
+      - run: python -m compileall -q scripts tools tests custom_components
       - run: python -m unittest discover -s tests -v
   ha-guard:
     needs: verify
@@ -136,4 +136,53 @@ jobs:
           docker pull --platform linux/amd64 "$IMAGE:candidate-$GITHUB_SHA"
           test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$GITHUB_SHA"
           test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:candidate-$GITHUB_SHA")" = "$VERSION"
-          echo "Candidate verified. Version tag and store branch require separate promotion." >> "$GITHUB_STEP_SUMMARY"
+          echo "Candidate verified. Promotion is gated by the downstream publish job." >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: manifest
+    if: github.repository == 'Boxzhi/sgcc_electricity_new' && github.ref == 'refs/heads/luxe/v1.0.4'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      EXPECTED_RELEASE: 60d51c79bf1139646f6de385b627e7805af53b49
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish exactly the verified candidate
+        run: |
+          set -eu
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/luxe-release" --jq .object.sha)
+          test "$current" = "$EXPECTED_RELEASE" || test "$current" = "$GITHUB_SHA"
+          digest=$(docker buildx imagetools inspect "$IMAGE:candidate-$GITHUB_SHA" --format '{{json .Manifest}}' | jq -r .digest)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          if docker buildx imagetools inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            test "$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest"
+          else
+            docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$digest"
+          fi
+          test "$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)" = "$digest"
+          docker logout ghcr.io
+          docker buildx imagetools inspect "$IMAGE:$VERSION" --raw | jq -e '[.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          docker pull --platform linux/amd64 "$IMAGE:$VERSION"
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")" = "$GITHUB_SHA"
+          test "$(docker image inspect -f '{{ index .Config.Labels "io.hass.version" }}' "$IMAGE:$VERSION")" = "$VERSION"
+      - name: Publish store branch and GitHub release
+        run: |
+          set -eu
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/luxe-release" --jq .object.sha)
+          if [ "$current" != "$GITHUB_SHA" ]; then
+            test "$current" = "$EXPECTED_RELEASE"
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/luxe-release" -f sha="$GITHUB_SHA" -F force=false
+          fi
+          if ! gh release view "$VERSION" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Luxe SGCC Electricity $VERSION" --notes "修复 v1.0.3 写入 last_fetched_at 后重启触发 MigrationError。兼容旧缓存，保留配置、SQLite、迁移标记和实体 ID，无需重新迁移。"
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/luxe-release" --jq .object.sha)" = "$GITHUB_SHA"

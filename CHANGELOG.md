@@ -1,5 +1,15 @@
 # Luxe SGCC Electricity
 
+## v1.0.4
+
+- Accept the optional v1.0.3 `last_fetched_at` cache field during migration/startup validation. Share the cache field schema with runtime replay; malformed optional timestamps are omitted from entity attributes without changing stored data.
+- Log safe migration-specific diagnostic reasons while preserving the fail-closed checks for options, cache metrics, account mapping and database integrity.
+- Cover real cache writes followed by active startup, old/new cache compatibility, and native container stop/start with the new field. No re-migration, database changes or entity ID changes are required.
+
+## v1.0.3
+
+- Record the actual successful balance fetch time in `last_fetched_at`; cache replay preserves that timestamp.
+
 ## v1.0.1
 
 - Bind existing SGCC REST states to application lifecycle: stop marks existing managed states unavailable, start restores from the unchanged local cache.

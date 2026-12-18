@@ -21,7 +21,8 @@ options = dict(PHONE_NUMBER="fake", PASSWORD="fake", IGNORE_USER_ID="",
 accounts = ["11115282", "22223142"]
 cache = {a:dict(balance=20, last_daily_date="2026-11-30", last_daily_usage=2.5,
                 yearly_charge=15, yearly_usage=25, month_charge=10,
-                month_usage=20, timestamp=now.isoformat()) for a in accounts}
+                month_usage=20, timestamp=now.isoformat(),
+                last_fetched_at=now.astimezone().isoformat()) for a in accounts}
 for name, data in (("options.json",options),("sgcc_cache.json",cache),
                    ("luxe_migration_verified.json",{"version":1,"database":options["DB_NAME"]})):
     (private/name).write_text(json.dumps(data))

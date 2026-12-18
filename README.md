@@ -1,6 +1,6 @@
 # Luxe SGCC Electricity
 
-> **v1.0.1 — entity lifecycle update for existing SQLite deployments.** Optimizes local HA entity recovery while retaining the original SGCC collection and SQLite storage. New installations without an existing compatible migration bundle and MySQL are outside the current supported scope.
+> **v1.0.4 — startup compatibility fix for existing SQLite deployments.** Optimizes local HA entity recovery while retaining the original SGCC collection and SQLite storage. New installations without an existing compatible migration bundle and MySQL are outside the current supported scope.
 
 - Source: [ARC-MX/sgcc_electricity_new](https://github.com/ARC-MX/sgcc_electricity_new); original project renhai-lab. Apache-2.0 license and upstream attribution retained.
 - Add-on repository: `https://github.com/Boxzhi/sgcc_electricity_new#luxe-release`. Use the published release branch, not development branches.

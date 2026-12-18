@@ -23,6 +23,8 @@ with tempfile.TemporaryDirectory() as directory:
                      yearly_charge=15, yearly_usage=25, month_charge="10",
                      month_usage="20", timestamp="2026-12-02T07:15:53")
              for a in accounts}
+    # Mixed legacy and v1.0.3 cache: newly collected records carry the timestamp.
+    cache[accounts[0]]["last_fetched_at"] = "2026-12-02T07:15:53+08:00"
     for name, data in (("options.json", options), ("sgcc_cache.json", cache),
                        ("luxe_migration_verified.json", {"version":1,"database":options["DB_NAME"]})):
         (private/name).write_text(json.dumps(data))

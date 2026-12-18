@@ -67,9 +67,15 @@ def main():
     if addon_options is not None:
         from pathlib import Path
         from migration_gate import check_startup
+        from tools.luxe_migration import MigrationError
         try:
             collection_enabled = check_startup(Path("/data"), Path("/config/sgcc/sgcc_usage.db"),
                                                input_bundle=Path("/migration_input/migration"))
+        except MigrationError as exc:
+            # MigrationError messages are fixed diagnostics (or schema option names),
+            # never raw option values, cache rows, paths or credentials.
+            logging.error("迁移启动检查未通过（MigrationError: %s）；禁止采集和实体发布", str(exc))
+            sys.exit(1)
         except Exception as exc:
             logging.error("迁移启动检查未通过（%s）；禁止采集和实体发布", type(exc).__name__)
             sys.exit(1)

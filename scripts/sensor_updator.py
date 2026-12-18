@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 
 import requests
 from const import *
+from tools.luxe_migration import METRICS, CACHE_FIELDS, CACHE_ALLOWED_FIELDS, EXTRA_FIELDS
 
 
 class HARequestError(RuntimeError):
@@ -227,10 +228,9 @@ class SensorUpdator:
             return False
 
         complete = True
-        metrics = ("balance", "last_daily_usage", "yearly_charge", "yearly_usage",
-                   "month_charge", "month_usage")
-        required = set(metrics) | {"last_daily_date", "timestamp"}
-        allowed = required | {"tou_data", "enhanced_balance", "bill_tou_data", "last_fetched_at"}
+        metrics = METRICS
+        required = CACHE_FIELDS
+        allowed = CACHE_ALLOWED_FIELDS
         for account, row in active:
             try:
                 if not isinstance(row, dict) or not required <= row.keys() or row.keys() - allowed:
@@ -256,7 +256,7 @@ class SensorUpdator:
                             raise ValueError("negative usage or charge")
                 if not any(values[k] is not None for k in metrics):
                     raise ValueError("no metrics")
-                for k in ("tou_data", "enhanced_balance", "bill_tou_data"):
+                for k in EXTRA_FIELDS:
                     if values.get(k) is not None and not isinstance(values[k], dict):
                         raise ValueError("invalid optional object")
                 if not self.update_one_userid(account, **values, notify=False, replay=True,
